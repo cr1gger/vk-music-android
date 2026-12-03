@@ -2,7 +2,7 @@
 
 Личное Android-приложение с нативным интерфейсом для музыки ВКонтакте. Вкладка «Сообщения» в первой версии служит заглушкой, разделы смогут использовать общую сессию VK.
 
-**Текущая стадия** — опубликован онлайн-выпуск v0.2.1. Приложение использует Kotlin, Compose, Material 3, Android WebView и AndroidX WebKit, минимум Android 8.0 (API 26). Проверка фонового воспроизведения отложена. [Выпуск](https://github.com/tandefal/vk-music-android/releases/tag/v0.2.1)
+**Текущая стадия** — опубликован онлайн-выпуск v0.2.2. Приложение использует Kotlin, Compose, Material 3, Android WebView и AndroidX WebKit, минимум Android 8.0 (API 26). Проверка фонового воспроизведения отложена. [Выпуск](https://github.com/tandefal/vk-music-android/releases/tag/v0.2.2)
 
 ## Существующие файлы
 
@@ -15,6 +15,7 @@
 | [gradlew.bat](gradlew.bat), [gradlew](gradlew) | Gradle Wrapper 8.13. Сборка и проверки на Windows с JDK 17 и Android SDK 36 — `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` |
 | [AndroidManifest.xml](app/src/main/AndroidManifest.xml) | Разрешение на интернет и точка входа приложения `local.vkprototype` |
 | [MainActivity.kt](app/src/main/java/local/vkprototype/ui/MainActivity.kt), [MusicScreen.kt](app/src/main/java/local/vkprototype/ui/MusicScreen.kt) | Подключение сервиса, нативная коллекция, чарт, поиск, плеер, настройки и заглушка сообщений |
+| [app/src/main/res/drawable](app/src/main/res/drawable) | Иконки паузы и переходов между треками в нативном плеере |
 | [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | Профиль WebView, маршруты VK, политика навигации, вызов команд, чтение доступных действий и обработка ошибок |
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK и разбор пакета нативным клиентом |
