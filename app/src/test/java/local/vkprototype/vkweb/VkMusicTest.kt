@@ -32,4 +32,14 @@ class VkMusicTest {
         assertNull(player.shuffle)
         assertNull(player.repeat)
     }
+
+    @Test fun parsesElapsedAndRemainingTime() {
+        val parsed = parseMusicSnapshot(JSONObject("""
+            {"player":{"title":"Track","elapsed":"1:23","remaining":"-2:34"}}
+        """))
+        val player = requireNotNull(parsed.player)
+        assertEquals("1:23", player.elapsed)
+        assertEquals("-2:34", player.remaining)
+    }
+
 }

@@ -45,6 +45,7 @@ internal class VkWebSession(
     var musicRoute by mutableStateOf(false)
         private set
     val bridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    private val canMute = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
     private var collectionRequested = false
     private var playbackRequested = false
     private var documentGeneration = 0
@@ -58,9 +59,7 @@ internal class VkWebSession(
 
     init {
         browser?.let { view ->
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
-                WebViewCompat.setAudioMuted(view, true)
-            }
+            setPlaybackRequested(view, false)
             if (bridgeAvailable) {
                 WebViewCompat.addWebMessageListener(view, "vkAndroidMusic", mobileOrigins) { sender, message, origin, main, _ ->
                     if (!main || origin.toString() !in mobileOrigins || browser !== sender ||
@@ -87,7 +86,8 @@ internal class VkWebSession(
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                mediaPlaybackRequiresUserGesture = true
+                // Chromium selects its media policy when the document is created.
+                mediaPlaybackRequiresUserGesture = !canMute
             }
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -98,6 +98,7 @@ internal class VkWebSession(
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     documentGeneration++
+                    setPlaybackRequested(view, false)
                     music = null
                     status = null
                 }
@@ -194,9 +195,7 @@ internal class VkWebSession(
                     } else onResult(false)
                 }, 400)
             } else {
-                val sent = tapPlayerControl(view, result)
-                if (sent) allowPlayback(view)
-                onResult(sent)
+                onResult(tapPlayerControl(view, result, startsPlayback = true))
             }
         }
     }
@@ -262,37 +261,34 @@ internal class VkWebSession(
         }
 
         val generation = documentGeneration
+        if (command == VkPlayerCommand.PLAY || command == VkPlayerCommand.TOGGLE_PLAYBACK ||
+            command == VkPlayerCommand.NEXT || command == VkPlayerCommand.PREVIOUS
+        ) {
+            setPlaybackRequested(view, true)
+        }
         fun isCurrent() = browser === view && documentGeneration == generation && view.url == url
         fun evaluate(canExpand: Boolean) {
             if (!isCurrent()) return
             view.evaluateJavascript(command.script(percent, canExpand)) { result ->
                 if (!isCurrent()) return@evaluateJavascript
                 when (result) {
-                    "\"sent\"" -> {
-                        if (command != VkPlayerCommand.PAUSE && command != VkPlayerCommand.SEEK) allowPlayback(view)
-                        onResult(true)
-                    }
+                    "\"sent\"" -> onResult(true)
                     "\"layoutChanged\"" -> view.postDelayed({ evaluate(false) }, 350)
-                    else -> {
-                        val sent = tapPlayerControl(view, result)
-                        if (sent) allowPlayback(view)
-                        onResult(sent)
-                    }
+                    else -> onResult(tapPlayerControl(view, result, startsPlayback = command == VkPlayerCommand.PLAY_FIRST))
                 }
             }
         }
         evaluate(true)
     }
 
-    private fun allowPlayback(view: WebView) {
-        if (playbackRequested) return
-        playbackRequested = true
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
-            WebViewCompat.setAudioMuted(view, false)
+    private fun setPlaybackRequested(view: WebView, requested: Boolean) {
+        playbackRequested = requested
+        if (canMute) {
+            WebViewCompat.setAudioMuted(view, !requested)
         }
     }
 
-    private fun tapPlayerControl(view: WebView, result: String?): Boolean {
+    private fun tapPlayerControl(view: WebView, result: String?, startsPlayback: Boolean): Boolean {
         if (result?.startsWith("[") != true || !view.isShown || !view.hasWindowFocus()) return false
         val point = try {
             JSONArray(result)
@@ -302,6 +298,7 @@ internal class VkWebSession(
         val x = point.optDouble(0)
         val y = point.optDouble(1)
         if (point.length() != 2 || x !in 0.0..<1.0 || y !in 0.0..<1.0) return false
+        if (startsPlayback) setPlaybackRequested(view, true)
         val start = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, (x * view.width).toFloat(), (y * view.height).toFloat(), 0)
         val up = MotionEvent.obtain(start, start, MotionEvent.ACTION_UP, down.x, down.y, 0)

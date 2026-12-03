@@ -17,13 +17,14 @@ internal data class OnlinePlayer(
     val artist: String,
     val position: Float?,
     val buffered: Float?,
+    val elapsed: String,
+    val remaining: String,
     val canSeek: Boolean,
     val playing: Boolean,
     val expanded: Boolean,
     val cover: String?,
     val shuffle: Boolean?,
     val repeat: Boolean?,
-    val queue: List<String>,
 )
 
 internal data class MusicSnapshot(
@@ -50,12 +51,11 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
         val title = item.optString("title").trim()
         if (title.isEmpty()) return@let null
         fun fraction(key: String) = item.optDouble(key).takeIf { it in 0.0..1.0 }?.toFloat()
-        val queue = item.optJSONArray("queue")
         OnlinePlayer(title.take(300), item.optString("artist").take(300), fraction("position"),
-            fraction("buffered"), item.optBoolean("canSeek"), item.optBoolean("playing"),
+            fraction("buffered"), item.optString("elapsed").take(12), item.optString("remaining").take(12),
+            item.optBoolean("canSeek"), item.optBoolean("playing"),
             item.optBoolean("expanded"), item.optString("cover").takeIf { it.isNotBlank() && it.length <= 2048 },
-            item.opt("shuffle") as? Boolean, item.opt("repeat") as? Boolean,
-            List((queue?.length() ?: 0).coerceAtMost(200)) { queue?.optString(it).orEmpty().take(300) })
+            item.opt("shuffle") as? Boolean, item.opt("repeat") as? Boolean)
     }
     return MusicSnapshot(source, json.optString("query").take(160), rows, player)
 }
@@ -116,10 +116,10 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
         player: title ? {
             title, artist: clean(expanded('performer') || collapsed('performer')),
             position: fraction(slider), buffered: loaded.endsWith('%') ? Number.parseFloat(loaded) / 100 : null,
+            elapsed: clean(expanded('progressTimeListened')), remaining: clean(expanded('progressTimeRemained')),
             canSeek: enabled(bar) && !bar.classList.contains('AudioPlayerBottomExpanded__progressBar--disabled'),
             playing: enabled(expanded('pause') || collapsed('pause')),
-            expanded: !!expanded('handle'), cover, shuffle: mode(expanded('shuffle')), repeat: mode(expanded('repeat')),
-            queue: select('.AudioPlayerBottom--expanded .audio_item .ai_title').slice(0, 200).map(clean)
+            expanded: !!expanded('handle'), cover, shuffle: mode(expanded('shuffle')), repeat: mode(expanded('repeat'))
         } : null
     }));
     return true;
