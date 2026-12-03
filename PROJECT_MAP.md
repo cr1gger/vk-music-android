@@ -1,0 +1,36 @@
+# Карта проекта
+
+Личное Android-приложение с нативным интерфейсом для музыки ВКонтакте. Вкладка «Сообщения» в первой версии служит заглушкой, разделы смогут использовать общую сессию VK.
+
+**Текущая стадия** — нативный онлайн-интерфейс и подготовка выпуска. Приложение использует Kotlin, Compose, Material 3, Android WebView и AndroidX WebKit, минимум Android 8.0 (API 26). Проверка фонового воспроизведения отложена. [Этап 3](docs/IMPLEMENTATION_PLAN.md#3-списки-состояние-и-нативный-интерфейс)
+
+## Существующие файлы
+
+| Путь | Назначение |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Постоянные правила работы и обновления документации |
+| [PROJECT_MAP.md](PROJECT_MAP.md) | Фактическое состояние и навигация |
+| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Требования, наблюдения, архитектура, критерии допуска и этапы |
+| [settings.gradle.kts](settings.gradle.kts), [app/build.gradle.kts](app/build.gradle.kts) | Единственный модуль `app`, версии сборки, SDK и зависимости |
+| [gradlew.bat](gradlew.bat), [gradlew](gradlew) | Gradle Wrapper 8.13. Сборка и проверки на Windows с JDK 17 и Android SDK 36 — `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` |
+| [AndroidManifest.xml](app/src/main/AndroidManifest.xml) | Разрешение на интернет и точка входа приложения `local.vkprototype` |
+| [MainActivity.kt](app/src/main/java/local/vkprototype/ui/MainActivity.kt), [MusicScreen.kt](app/src/main/java/local/vkprototype/ui/MusicScreen.kt) | Подключение сервиса, нативная коллекция, чарт, поиск, плеер, настройки и заглушка сообщений |
+| [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | Профиль WebView, маршруты VK, политика навигации, вызов команд, чтение доступных действий и обработка ошибок |
+| [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
+| [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK и разбор пакета нативным клиентом |
+| [PlaybackProbeService.kt](app/src/main/java/local/vkprototype/playback/PlaybackProbeService.kt) | Владелец WebView. Activity подключается через локальный Binder. Тестовый режим foreground `mediaPlayback` включает системную MediaSession и уведомление |
+| [AppRelease.kt](app/src/main/java/local/vkprototype/data/AppRelease.kt), [android.yml](.github/workflows/android.yml) | Манифест обновления, сборка, проверки, подпись и выпуск APK из тега |
+| [app/src/test](app/src/test) | Модульные проверки музыкальных снимков и манифеста обновления |
+
+## Навигатор
+
+| Задача | Раздел плана |
+|---|---|
+| Вход, выход, сессия и будущие сообщения | [Сессия и WebView](docs/IMPLEMENTATION_PLAN.md#сессия-и-webview) |
+| Коллекция, поиск, чарт и мост | [Веб-адаптер](docs/IMPLEMENTATION_PLAN.md#веб-адаптер) |
+| Плеер и фоновая работа | [Плеер и сервис](docs/IMPLEMENTATION_PLAN.md#плеер-и-сервис) |
+| Загрузки и локальный плеер | [Офлайн](docs/IMPLEMENTATION_PLAN.md#офлайн) |
+| Навигация, настройки и хранение | [Интерфейс и данные](docs/IMPLEMENTATION_PLAN.md#интерфейс-и-данные) |
+| Проверки, сборка APK и релизы | [Проверка и выпуск](docs/IMPLEMENTATION_PLAN.md#проверка-и-выпуск) |
+
+Отладочный APK собирается в `app/build/outputs/apk/debug/app-debug.apk`. Системное имя на устройстве — «Музыка VK».

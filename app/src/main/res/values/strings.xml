@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Музыка VK</string>
+    <string name="home">ВКонтакте</string>
+    <string name="music">Музыка</string>
+    <string name="chart">Чарт</string>
+    <string name="play_first">Первый трек</string>
+    <string name="toggle_playback">Играть / пауза</string>
+    <string name="resume_playback">Воспроизвести</string>
+    <string name="pause_playback">Пауза</string>
+    <string name="previous">Предыдущий</string>
+    <string name="next">Следующий</string>
+    <string name="seek_percent">Перемотка · %1$d%%</string>
+    <string name="command_unavailable">Команда VK сейчас недоступна</string>
+    <string name="playback_probe_channel">Тест фонового воспроизведения VK</string>
+    <string name="playback_probe_start">Включить фоновый тест</string>
+    <string name="playback_probe_stop">Завершить фоновый тест</string>
+    <string name="playback_probe_failed">Не удалось запустить фоновый сервис</string>
+    <string name="reopen">Открыть заново</string>
+    <string name="load_failed">Не удалось открыть страницу VK</string>
+    <string name="http_failed">Страница VK вернула HTTP %1$d</string>
+    <string name="navigation_blocked">Переход за пределы VK заблокирован</string>
+    <string name="renderer_failed">Процесс WebView завершился</string>
+    <string name="webview_unavailable">WebView недоступен. Проверьте системный компонент Android System WebView.</string>
+</resources>
