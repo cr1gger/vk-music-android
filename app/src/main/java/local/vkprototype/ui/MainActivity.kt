@@ -32,13 +32,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         bound = bindService(probeIntent, connection, Context.BIND_AUTO_CREATE)
-        setContent {
-            MusicScreen(service, lifecycle) {
-                val owner = service ?: return@MusicScreen
-                if (owner.foregroundActive) owner.stopProbe()
-                else startForegroundService(probeIntent)
-            }
-        }
+        setContent { MusicScreen(service, lifecycle) }
     }
 
     override fun onDestroy() {

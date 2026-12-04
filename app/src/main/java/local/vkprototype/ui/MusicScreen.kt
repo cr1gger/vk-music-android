@@ -78,10 +78,9 @@ import kotlin.math.roundToInt
 
 private val Context.settingsStore by preferencesDataStore("settings")
 private val themeKey = stringPreferencesKey("theme")
-private val checkpointKey = stringPreferencesKey("checkpoint")
 
 @Composable
-internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, toggleProbe: () -> Unit) {
+internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     val uiContext = LocalContext.current
     val context = uiContext.applicationContext
     val theme by remember(context) { context.settingsStore.data.map { it[themeKey] ?: "Системная" } }
@@ -99,7 +98,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
     val session = owner?.session
     val snapshot = session?.music
     val player = snapshot?.player
-    val checkpoint by remember(context) { context.settingsStore.data.map { it[checkpointKey] } }.collectAsState(null)
     val savedStates = rememberSaveableStateHolder()
     var source by rememberSaveable { mutableStateOf(MusicSource.COLLECTION) }
     var tab by rememberSaveable { mutableStateOf("Музыка") }
@@ -110,14 +108,12 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
     var loading by remember { mutableStateOf(true) }
     var notice by remember { mutableStateOf<String?>(null) }
     var generation by remember { mutableIntStateOf(0) }
-    var pendingRestore by remember { mutableStateOf<Pair<MusicRow, Int>?>(null) }
     var availableRelease by remember { mutableStateOf<AvailableRelease?>(null) }
     var checkingRelease by remember { mutableStateOf(false) }
 
     fun select(next: MusicSource) {
         source = next
         notice = null
-        pendingRestore = null
         loading = true
         showWeb = false
         when (next) {
@@ -159,36 +155,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
     }
 
     val matching = snapshot?.source == source && (source != MusicSource.SEARCH || snapshot.query == query)
-    val currentPlayer by rememberUpdatedState(player)
-    val currentSnapshot by rememberUpdatedState(snapshot)
-    LaunchedEffect(session) {
-        if (session == null) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                delay(10_000)
-                val playing = currentPlayer ?: continue
-                val state = currentSnapshot ?: continue
-                if (!playing.canSeek || state.source == MusicSource.SEARCH) continue
-                val percent = playing.position?.times(100)?.roundToInt() ?: continue
-                val row = state.rows.singleOrNull { it.title == playing.title && it.artist == playing.artist } ?: continue
-                context.settingsStore.edit { it[checkpointKey] = "${state.source?.name}:$percent:${row.key}" }
-            }
-        }
-    }
-    LaunchedEffect(pendingRestore, session) {
-        val (row, percent) = pendingRestore ?: return@LaunchedEffect
-        repeat(30) {
-            val now = currentPlayer
-            if (now?.title == row.title && now.artist == row.artist && now.playing) {
-                command(VkPlayerCommand.SEEK, percent)
-                pendingRestore = null
-                return@LaunchedEffect
-            }
-            delay(500)
-        }
-        pendingRestore = null
-        notice = "VK не подтвердил воспроизведение сохранённого трека"
-    }
     LaunchedEffect(source, query, matching, snapshot?.rows?.size) {
         if (matching && snapshot?.rows?.isNotEmpty() == true) loading = false
         else {
@@ -258,28 +224,33 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
                                                 { Text(option) })
                                         }
                                     }
-                                    OutlinedButton(onClick = { tab = "Музыка"; showWeb = true; session?.openHome() }) {
-                                        Text("Управление аккаунтом VK")
-                                    }
-                                    TextButton(onClick = {
-                                        try { toggleProbe() } catch (_: IllegalStateException) {
-                                            notice = "Не удалось запустить фоновый сервис"
+                                    OutlinedButton(enabled = session?.available == true, onClick = {
+                                        if (session?.openSignOut() == true) {
+                                            notice = null
+                                            tab = "Музыка"
+                                            showWeb = true
                                         }
-                                    }, enabled = session?.available == true) {
-                                        Text(if (owner?.foregroundActive == true) "Завершить фоновый тест" else "Включить фоновый тест")
-                                    }
-                                    Text("Версия ${BuildConfig.VERSION_NAME}")
-                                    if (BuildConfig.RELEASE_REPOSITORY.isNotEmpty()) {
-                                        TextButton(enabled = !checkingRelease, onClick = {
+                                    }) { Text("Выйти из аккаунта VK") }
+                                    val release = availableRelease
+                                    OutlinedButton(enabled = !checkingRelease, onClick = {
+                                        notice = null
+                                        if (release != null) {
+                                            val url = Uri.parse("https://github.com/${BuildConfig.RELEASE_REPOSITORY}" +
+                                                "/releases/tag/v${release.name}")
+                                            try {
+                                                uiContext.startActivity(Intent(Intent.ACTION_VIEW, url))
+                                            } catch (_: ActivityNotFoundException) {
+                                                notice = "Браузер недоступен"
+                                            }
+                                        } else {
                                             checkingRelease = true
-                                            availableRelease = null
                                             scope.launch {
                                                 notice = try {
-                                                    val release = readLatestRelease(BuildConfig.RELEASE_REPOSITORY)
-                                                    if (release.code > BuildConfig.VERSION_CODE) {
-                                                        availableRelease = release
+                                                    val latest = readLatestRelease(BuildConfig.RELEASE_REPOSITORY)
+                                                    if (latest.code > BuildConfig.VERSION_CODE) {
+                                                        availableRelease = latest
                                                         null
-                                                    } else "Установлена актуальная версия"
+                                                    } else "Обновлений нет"
                                                 } catch (_: IOException) {
                                                     "Не удалось проверить обновление"
                                                 } catch (_: JSONException) {
@@ -288,19 +259,13 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
                                                     checkingRelease = false
                                                 }
                                             }
-                                        }) { Text("Проверить обновление") }
-                                        availableRelease?.let { release ->
-                                            OutlinedButton(onClick = {
-                                                val page = Uri.parse("https://github.com/${BuildConfig.RELEASE_REPOSITORY}" +
-                                                    "/releases/tag/v${release.name}")
-                                                try {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, page)
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                                } catch (_: ActivityNotFoundException) {
-                                                    notice = "Браузер недоступен"
-                                                }
-                                            }) { Text("Открыть выпуск ${release.name}") }
                                         }
+                                    }) {
+                                        Text(when {
+                                            checkingRelease -> "Проверяем обновления…"
+                                            release != null -> "Открыть выпуск ${release.name}"
+                                            else -> "Проверить обновление"
+                                        })
                                     }
                                 }
                                 else -> Column {
@@ -350,28 +315,10 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle, tog
                                         !session.bridgeAvailable -> Text("Обновите Android System WebView.", Modifier.padding(20.dp))
                                         source == MusicSource.SEARCH && query.isBlank() -> Unit
                                         matching && snapshot.rows.isNotEmpty() -> savedStates.SaveableStateProvider(source.name) {
-                                            Column {
-                                                val resume = checkpoint?.split(':', limit = 3)
-                                                val position = resume?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..99 }
-                                                val row = resume?.getOrNull(2)?.let { key ->
-                                                    snapshot.rows.singleOrNull { it.key == key }
-                                                }
-                                                if (resume?.firstOrNull() == source.name && row != null && position != null &&
-                                                    player?.playing != true && pendingRestore == null
-                                                ) {
-                                                    TextButton(onClick = {
-                                                        session.playRow(source, snapshot.query, row) { sent ->
-                                                            if (sent) pendingRestore = row to position
-                                                            else notice = "Не удалось открыть сохранённый трек"
-                                                        }
-                                                    }) { Text("Продолжить · ${row.title}", maxLines = 1) }
-                                                }
-                                                MusicList(source, snapshot.rows, query, player, { session.loadMore(source) }) { track ->
-                                                    notice = null
-                                                    pendingRestore = null
-                                                    session.playRow(source, snapshot.query, track) {
-                                                        if (!it) notice = "Трек сейчас недоступен в VK"
-                                                    }
+                                            MusicList(source, snapshot.rows, query, player, { session.loadMore(source) }) { track ->
+                                                notice = null
+                                                session.playRow(source, snapshot.query, track) {
+                                                    if (!it) notice = "Трек сейчас недоступен в VK"
                                                 }
                                             }
                                         }

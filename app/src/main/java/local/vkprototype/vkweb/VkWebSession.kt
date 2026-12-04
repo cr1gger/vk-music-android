@@ -47,6 +47,7 @@ internal class VkWebSession(
     val bridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
     private val canMute = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
     private var collectionRequested = false
+    private var signOutRequested = false
     private var playbackRequested = false
     private var documentGeneration = 0
     private var browser by mutableStateOf<WebView?>(try {
@@ -133,6 +134,11 @@ internal class VkWebSession(
     fun openMusic(): Boolean = open("https://vk.ru/audio")
     fun openChart(): Boolean = open("https://vk.ru/music/playlist/-147845620_2735_c3c868612654f6a991")
 
+    fun openSignOut(): Boolean {
+        signOutRequested = openHome()
+        return signOutRequested
+    }
+
     fun openCollection() {
         if (music?.source == MusicSource.COLLECTION) return
         collectionRequested = true
@@ -148,6 +154,8 @@ internal class VkWebSession(
     }
 
     fun refreshMusic() {
+        val view = browser ?: return
+        if (signOutRequested) showSignOutConfirmation(view)
         if (!bridgeAvailable) return
         if (collectionRequested && music?.source == MusicSource.COLLECTION) collectionRequested = false
         if (collectionRequested) {
@@ -157,9 +165,39 @@ internal class VkWebSession(
                 return click(link);
             """) {}
         }
-        val view = browser ?: return
         if (!musicRoute) return
         view.evaluateJavascript(musicSnapshotScript(documentGeneration), null)
+    }
+
+    private fun showSignOutConfirmation(view: WebView) {
+        val generation = documentGeneration
+        val url = view.url ?: return
+        val uri = Uri.parse(url)
+        if (!isVkOrigin(uri) || uri.host !in setOf("m.vk.ru", "m.vk.com")) return
+        view.evaluateJavascript("""
+            (() => {
+                if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin)) return false;
+                const link = (path, label) => [...document.querySelectorAll('a')].find(el =>
+                    el.origin === location.origin && el.pathname === path &&
+                    el.textContent.trim() === label && el.getClientRects().length > 0);
+                if (['/', '/feed'].includes(location.pathname)) {
+                    link('/menu', 'Ещё')?.click();
+                    return false;
+                }
+                if (location.pathname === '/menu') {
+                    link('/settings', 'Настройки')?.click();
+                    return false;
+                }
+                if (location.pathname !== '/settings') return false;
+                const button = [...document.querySelectorAll('[role=button].vkuiSimpleCell__host')]
+                    .find(el => el.textContent.trim() === 'Выйти' && el.getClientRects().length > 0);
+                if (!button) return false;
+                button.click();
+                return true;
+            })()
+        """.trimIndent()) { shown ->
+            if (shown == "true" && documentGeneration == generation && view.url == url) signOutRequested = false
+        }
     }
 
     fun showWebContent(show: Boolean) {
@@ -324,6 +362,7 @@ internal class VkWebSession(
 
     private fun open(url: String, keepCollectionRequest: Boolean = false): Boolean {
         val view = browser ?: return false
+        signOutRequested = false
         documentGeneration++
         music = null
         musicRoute = false
