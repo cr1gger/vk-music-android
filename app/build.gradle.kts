@@ -15,8 +15,8 @@ android {
         applicationId = "local.vkprototype"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.3"
+        versionCode = 6
+        versionName = "0.2.4"
         buildConfigField("String", "RELEASE_REPOSITORY", "\"$releaseRepository\"")
     }
 
@@ -39,6 +39,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.12.00"))
     implementation("androidx.activity:activity-compose:1.12.2")
     implementation("androidx.webkit:webkit:1.16.0")
+    implementation("com.github.Edsuns.AdblockAndroid:adblock-client:v0.9.1")
     implementation("androidx.datastore:datastore-preferences:1.2.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

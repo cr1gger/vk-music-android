@@ -6,8 +6,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,9 +54,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
@@ -63,6 +67,7 @@ import kotlinx.coroutines.withContext
 import local.vkprototype.BuildConfig
 import local.vkprototype.R
 import local.vkprototype.data.AvailableRelease
+import local.vkprototype.data.downloadReleaseApk
 import local.vkprototype.data.readLatestRelease
 import local.vkprototype.playback.PlaybackProbeService
 import local.vkprototype.vkweb.MusicRow
@@ -70,6 +75,7 @@ import local.vkprototype.vkweb.MusicSource
 import local.vkprototype.vkweb.OnlinePlayer
 import local.vkprototype.vkweb.VkPlayerCommand
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -98,10 +104,13 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     val session = owner?.session
     val snapshot = session?.music
     val player = snapshot?.player
+    val loginInProgress = session?.loginInProgress == true
+    val loginRequired = session?.loginRequired == true
+    val signingOut = session?.signingOut == true
     val savedStates = rememberSaveableStateHolder()
     var source by rememberSaveable { mutableStateOf(MusicSource.COLLECTION) }
     var tab by rememberSaveable { mutableStateOf("Музыка") }
-    var showWeb by rememberSaveable { mutableStateOf(false) }
+    val showLogin = loginInProgress && session?.loginPageVisible == true && tab == "Музыка"
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -111,11 +120,56 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     var availableRelease by remember { mutableStateOf<AvailableRelease?>(null) }
     var checkingRelease by remember { mutableStateOf(false) }
 
+    var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    var updateApkPath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun openUpdateInstaller() {
+        val apk = updateApkPath?.let(::File)
+        if (apk?.isFile != true) {
+            updateApkPath = null
+            notice = "Файл обновления недоступен. Скачайте его снова"
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+            uiContext.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: ActivityNotFoundException) {
+            notice = "Установщик Android недоступен"
+        } catch (_: SecurityException) {
+            notice = "Android заблокировал запуск установки"
+        }
+    }
+
+    val allowUpdateInstall = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (context.packageManager.canRequestPackageInstalls()) openUpdateInstaller()
+        else notice = "Разрешите установку из этого приложения в настройках Android"
+    }
+
+    fun installUpdate() {
+        if (context.packageManager.canRequestPackageInstalls()) {
+            openUpdateInstaller()
+        } else {
+            try {
+                allowUpdateInstall.launch(Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.fromParts("package", context.packageName, null),
+                ))
+            } catch (_: ActivityNotFoundException) {
+                notice = "Настройки разрешения установки недоступны"
+            } catch (_: SecurityException) {
+                notice = "Android заблокировал запрос разрешения установки"
+            }
+        }
+    }
+
     fun select(next: MusicSource) {
+        if (loginInProgress || loginRequired || signingOut) return
         source = next
         notice = null
         loading = true
-        showWeb = false
         when (next) {
             MusicSource.COLLECTION -> session?.openCollection()
             MusicSource.CHART -> if (snapshot?.source != next) session?.openChart()
@@ -123,12 +177,9 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         }
     }
 
-    fun switchWeb() {
-        if (showWeb) select(source)
-        else {
-            showWeb = true
-            session?.openHome()
-        }
+    fun openLogin() {
+        notice = null
+        session?.openLogin()
     }
 
     fun fullPlayer(open: Boolean) {
@@ -143,9 +194,12 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         }
     }
 
+    LaunchedEffect(session, loginInProgress, loginRequired) {
+        if (session?.status == null) select(source)
+    }
+
     LaunchedEffect(session) {
         if (session == null) return@LaunchedEffect
-        if (!showWeb) select(source)
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 session.refreshMusic()
@@ -162,11 +216,11 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
             loading = false
         }
     }
-    BackHandler(showPlayer || tab != "Музыка" || showWeb) {
+    BackHandler(showPlayer || tab != "Музыка" || loginInProgress) {
         when {
             showPlayer -> fullPlayer(false)
             tab != "Музыка" -> tab = "Музыка"
-            else -> switchWeb()
+            loginInProgress -> session?.cancelLogin()
         }
     }
 
@@ -188,15 +242,15 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                 AndroidView(
                     factory = { FrameLayout(it).also(owner::attach) },
                     modifier = Modifier.fillMaxSize().padding(top = 56.dp),
-                    update = { owner.session?.showWebContent(showWeb && tab == "Музыка") },
+                    update = { owner.session?.showWebContent(showLogin) },
                     onRelease = owner::detach,
                 )
             }
-            if (showWeb && tab == "Музыка") {
+            if (showLogin) {
                 Surface(Modifier.fillMaxWidth()) {
                     Row(Modifier.height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("ВКонтакте", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = ::switchWeb) { Text("К музыке") }
+                        TextButton(onClick = { session?.cancelLogin() }) { Text("К музыке") }
                     }
                 }
             } else {
@@ -208,9 +262,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                         ) {
                             Text(tab, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold)
-                            if (tab == "Музыка") IconButton(onClick = ::switchWeb) {
-                                Icon(Icons.Default.AccountCircle, "Аккаунт VK")
-                            }
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (tab) {
@@ -224,46 +275,61 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                 { Text(option) })
                                         }
                                     }
-                                    OutlinedButton(enabled = session?.available == true, onClick = {
+                                    OutlinedButton(enabled = session?.available == true &&
+                                        !loginInProgress && !loginRequired && !signingOut, onClick = {
                                         if (session?.openSignOut() == true) {
                                             notice = null
                                             tab = "Музыка"
-                                            showWeb = true
                                         }
                                     }) { Text("Выйти из аккаунта VK") }
                                     val release = availableRelease
-                                    OutlinedButton(enabled = !checkingRelease, onClick = {
+                                    val progress = downloadProgress
+                                    OutlinedButton(enabled = !checkingRelease && progress == null, onClick = {
                                         notice = null
-                                        if (release != null) {
-                                            val url = Uri.parse("https://github.com/${BuildConfig.RELEASE_REPOSITORY}" +
-                                                "/releases/tag/v${release.name}")
-                                            try {
-                                                uiContext.startActivity(Intent(Intent.ACTION_VIEW, url))
-                                            } catch (_: ActivityNotFoundException) {
-                                                notice = "Браузер недоступен"
+                                        when {
+                                            updateApkPath != null -> installUpdate()
+                                            release != null -> {
+                                                downloadProgress = -1
+                                                scope.launch {
+                                                    try {
+                                                        val apk = downloadReleaseApk(
+                                                            context, BuildConfig.RELEASE_REPOSITORY, release,
+                                                        ) { downloadProgress = it }
+                                                        updateApkPath = apk.path
+                                                        lifecycle.withResumed { installUpdate() }
+                                                    } catch (_: IOException) {
+                                                        notice = "Не удалось скачать или проверить обновление"
+                                                    } finally {
+                                                        downloadProgress = null
+                                                    }
+                                                }
                                             }
-                                        } else {
-                                            checkingRelease = true
-                                            scope.launch {
-                                                notice = try {
-                                                    val latest = readLatestRelease(BuildConfig.RELEASE_REPOSITORY)
-                                                    if (latest.code > BuildConfig.VERSION_CODE) {
-                                                        availableRelease = latest
-                                                        null
-                                                    } else "Обновлений нет"
-                                                } catch (_: IOException) {
-                                                    "Не удалось проверить обновление"
-                                                } catch (_: JSONException) {
-                                                    "Сведения о выпуске повреждены"
-                                                } finally {
-                                                    checkingRelease = false
+                                            else -> {
+                                                checkingRelease = true
+                                                scope.launch {
+                                                    notice = try {
+                                                        val latest = readLatestRelease(BuildConfig.RELEASE_REPOSITORY)
+                                                        if (latest.code > BuildConfig.VERSION_CODE) {
+                                                            availableRelease = latest
+                                                            null
+                                                        } else "Обновлений нет"
+                                                    } catch (_: IOException) {
+                                                        "Не удалось проверить обновление"
+                                                    } catch (_: JSONException) {
+                                                        "Сведения о выпуске повреждены"
+                                                    } finally {
+                                                        checkingRelease = false
+                                                    }
                                                 }
                                             }
                                         }
                                     }) {
                                         Text(when {
                                             checkingRelease -> "Проверяем обновления…"
-                                            release != null -> "Открыть выпуск ${release.name}"
+                                            progress == -1 -> "Скачиваем обновление…"
+                                            progress != null -> "Скачиваем обновление… $progress%"
+                                            updateApkPath != null -> "Установить обновление"
+                                            release != null -> "Скачать обновление ${release.name}"
                                             else -> "Проверить обновление"
                                         })
                                     }
@@ -305,12 +371,23 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                     }
                                     when {
                                         session == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        signingOut -> Column(Modifier.padding(20.dp)) {
+                                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                                            Text("Выходим из аккаунта VK", Modifier.padding(top = 12.dp))
+                                        }
+                                        loginInProgress -> Column(Modifier.padding(20.dp)) {
+                                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                                            TextButton(onClick = session::cancelLogin) { Text("Отмена") }
+                                        }
                                         session.status != null -> Column(Modifier.padding(20.dp)) {
                                             Text(session.status.orEmpty())
                                             OutlinedButton(onClick = {
                                                 owner?.discardSession()
                                                 generation++
                                             }) { Text("Открыть заново") }
+                                        }
+                                        loginRequired -> Column(Modifier.padding(20.dp)) {
+                                            TextButton(onClick = ::openLogin) { Text("Войти в VK") }
                                         }
                                         !session.bridgeAvailable -> Text("Обновите Android System WebView.", Modifier.padding(20.dp))
                                         source == MusicSource.SEARCH && query.isBlank() -> Unit
@@ -328,7 +405,9 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             else if (matching) "В списке пока нет треков."
                                             else "Не удалось получить список VK. Проверьте вход в аккаунт.")
                                             TextButton(onClick = { select(source) }) { Text("Повторить") }
-                                            TextButton(onClick = ::switchWeb) { Text("Открыть VK") }
+                                            if (!matching || source == MusicSource.COLLECTION) {
+                                                TextButton(onClick = ::openLogin) { Text("Войти в VK") }
+                                            }
                                         }
                                     }
                                 }

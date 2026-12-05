@@ -13,15 +13,17 @@
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Требования, наблюдения, архитектура, критерии допуска и этапы |
 | [settings.gradle.kts](settings.gradle.kts), [app/build.gradle.kts](app/build.gradle.kts) | Единственный модуль `app`, версии сборки, SDK и зависимости |
 | [gradlew.bat](gradlew.bat), [gradlew](gradlew) | Gradle Wrapper 8.13. Сборка и проверки на Windows с JDK 17 и Android SDK 36 — `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` |
-| [AndroidManifest.xml](app/src/main/AndroidManifest.xml) | Разрешение на интернет и точка входа приложения `local.vkprototype` |
+| [AndroidManifest.xml](app/src/main/AndroidManifest.xml) | Разрешения на интернет и установку обновлений, FileProvider и точка входа приложения `local.vkprototype` |
 | [MainActivity.kt](app/src/main/java/local/vkprototype/ui/MainActivity.kt), [MusicScreen.kt](app/src/main/java/local/vkprototype/ui/MusicScreen.kt) | Подключение сервиса, нативная коллекция, чарт, поиск, плеер, настройки и заглушка сообщений |
 | [app/src/main/res/drawable](app/src/main/res/drawable) | Иконки паузы и переходов между треками в нативном плеере |
-| [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | Профиль WebView, маршруты VK, штатное подтверждение выхода, вызов команд и обработка ошибок |
+| [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | WebView, видимый только при входе, прямая загрузка коллекции, штатный выход VK в фоне, команды плеера и обработка ошибок |
+| [VkAdBlock.kt](app/src/main/java/local/vkprototype/vkweb/VkAdBlock.kt), [правила](app/src/main/assets/vk-adblock.txt) | Фильтр запросов музыкального WebView на базе adblock-client и AdGuard Russian filter |
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK и разбор пакета нативным клиентом |
 | [PlaybackProbeService.kt](app/src/main/java/local/vkprototype/playback/PlaybackProbeService.kt) | Владелец WebView. Activity подключается через локальный Binder. Тестовый режим foreground `mediaPlayback` включает системную MediaSession и уведомление |
-| [AppRelease.kt](app/src/main/java/local/vkprototype/data/AppRelease.kt), [android.yml](.github/workflows/android.yml) | Манифест обновления, сборка, проверки, подпись и выпуск APK из тега |
-| [app/src/test](app/src/test) | Модульные проверки музыкальных снимков и манифеста обновления |
+| [AppRelease.kt](app/src/main/java/local/vkprototype/data/AppRelease.kt), [android.yml](.github/workflows/android.yml) | Манифест обновления, скачивание и проверка APK, сборка, подпись и выпуск APK из тега |
+| [UpdateFileProvider.kt](app/src/main/java/local/vkprototype/data/UpdateFileProvider.kt), [update_file_paths.xml](app/src/main/res/xml/update_file_paths.xml) | Временный доступ системного установщика к APK в кэше приложения |
+| [app/src/test](app/src/test) | Модульные проверки музыкальных снимков, манифеста и контрольной суммы обновления |
 
 ## Навигатор
 

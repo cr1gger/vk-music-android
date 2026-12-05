@@ -62,7 +62,6 @@ internal class PlaybackProbeService : Service() {
             onRendererGone = ::stopProbe,
         ).also {
             session = it
-            it.openCollection()
         }
         if (view.parent === host) return
         (view.parent as? ViewGroup)?.removeView(view)

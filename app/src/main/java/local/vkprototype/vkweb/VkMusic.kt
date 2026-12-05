@@ -60,6 +60,49 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
     return MusicSnapshot(source, json.optString("query").take(160), rows, player)
 }
 
+internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
+
+internal fun fetchCollectionScript(generation: Int, more: Boolean = false): String = """
+    (async () => {
+        if (window.vkAndroidCollectionLoading) return;
+        const more = $more;
+        const snapshot = {version: 1, generation: $generation, collectionData: true, more, source: 'COLLECTION', rows: []};
+        const url = more ? window.vkAndroidCollectionNext : '/audio?section=my';
+        if (!url) return;
+        window.vkAndroidCollectionLoading = true;
+        try {
+            const response = await fetch(url, {
+                method: 'POST', credentials: 'same-origin', redirect: 'error',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest'},
+                body: more ? '_ajax=1' : 'section=my', signal: AbortSignal.timeout(6000)
+            });
+            if (!response.ok) return;
+            const data = await response.json();
+            const html = more ? data.data?.[0]?.[0] : data.html;
+            if (typeof html !== 'string') return;
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const text = (node, selector, limit) => (node.querySelector(selector)?.textContent || '').trim().slice(0, limit);
+            const selector = more ? '.audio_item[data-id]' : '$COLLECTION_ROWS';
+            snapshot.rows = Array.from(template.content.querySelectorAll(selector)).slice(0, 1000).map(el => ({
+                key: el.dataset.id, title: text(el, '.ai_title', 300), artist: text(el, '.ai_artist', 300),
+                duration: text(el, '.ai_dur', 20)
+            }));
+            if (more) template.innerHTML = typeof data.data?.[0]?.[1] === 'string' ? data.data[0][1] : '';
+            const href = template.content.querySelector('a.AudioSection__showMore--my')?.getAttribute('href');
+            const next = href ? new URL(href, location.href) : null;
+            window.vkAndroidCollectionNext = next?.origin === location.origin && /^\/audios\d+$/.test(next.pathname) &&
+                next.searchParams.get('section') === 'my' && next.searchParams.has('start_from') ? next.href : null;
+            snapshot.loaded = true;
+        } catch (_) {
+            snapshot.loaded = false;
+        } finally {
+            window.vkAndroidCollectionLoading = false;
+            window.vkAndroidMusic.postMessage(JSON.stringify(snapshot));
+        }
+    })()
+""".trimIndent()
+
 internal fun musicScript(body: String): String = """
     (() => {
         if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) ||
@@ -77,7 +120,7 @@ internal fun musicScript(body: String): String = """
         const source = chart && chartRows.length > 0 ? 'CHART' : query ? 'SEARCH' :
             params.get('section') === 'my' ? 'COLLECTION' : null;
         const nodes = source === 'CHART' ? chartRows : source === 'COLLECTION' ?
-            select('.AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]') :
+            select('$COLLECTION_ROWS') :
             source === 'SEARCH' ? select(searchSelector) : [];
         const identify = (el, i) => el.dataset.id || 'result-' + i;
         const titleOf = (el) => clean(el.querySelector('.ai_title,[class~="vkit-doavFO"]'));
