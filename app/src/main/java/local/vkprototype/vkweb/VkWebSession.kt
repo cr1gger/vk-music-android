@@ -65,6 +65,7 @@ internal class VkWebSession(
     private var collectionPlayback: CollectionPlayback? = null
     private var collectionRequested = false
     private val handler = Handler(Looper.getMainLooper())
+    private var loginDeadline = 0L
     private var signOutDeadline = 0L
     private val signOutStep = object : Runnable {
         override fun run() {
@@ -74,6 +75,7 @@ internal class VkWebSession(
                 finishSignOut(success = false)
                 return
             }
+            checkMobileSession(view)
             advanceSignOut(view)
             handler.postDelayed(this, 500)
         }
@@ -170,7 +172,7 @@ internal class VkWebSession(
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     documentGeneration++
-                    if (!isLoginSurface(Uri.parse(url))) loginPageVisible = false
+                    if (!isLoginSurface(Uri.parse(url))) hideLoginPage()
                     filterDocument = url.takeIf { isMobileMusic(Uri.parse(it)) }
                     setPlaybackRequested(view, false)
                     if (collectionPlayback == null) music = null
@@ -179,17 +181,22 @@ internal class VkWebSession(
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     if (view.url == url && loginInProgress) {
-                        loginPageVisible = isLoginSurface(Uri.parse(url))
+                        if (isLoginSurface(Uri.parse(url))) loginPageVisible = true
+                        else hideLoginPage()
                     }
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
                     if (view.url != url) return
-                    if (status == null && isLoginEntry(Uri.parse(url))) {
+                    val uri = Uri.parse(url)
+                    if (status == null && isLoginEntry(uri)) {
                         if (signingOut) finishSignOut(success = true)
                         else if (!loginInProgress) loginRequired = true
                     }
-                    if (loginInProgress) checkSignedIn(view)
+                    if (loginInProgress) {
+                        if (status == null && isLoginSurface(uri)) loginPageVisible = true
+                        checkMobileSession(view)
+                    }
                     if (url == collectionDataUrl && bridgeAvailable) {
                         view.evaluateJavascript(fetchCollectionScript(documentGeneration), null)
                     }
@@ -197,7 +204,7 @@ internal class VkWebSession(
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     canGoBack = view.canGoBack()
-                    if (!isLoginSurface(Uri.parse(url))) loginPageVisible = false
+                    if (!isLoginSurface(Uri.parse(url))) hideLoginPage()
                     musicRoute = isMobileMusic(Uri.parse(url))
                     filterDocument = url.takeIf { musicRoute }
                     if (musicRoute) refreshMusic()
@@ -231,12 +238,21 @@ internal class VkWebSession(
     }
 
     fun openLogin() {
-        if (!loginInProgress && open(homeUrl)) loginInProgress = true
+        if (!loginInProgress && open(homeUrl)) {
+            loginInProgress = true
+            loginDeadline = SystemClock.uptimeMillis() + loginTimeoutMs
+        }
     }
 
     fun cancelLogin() {
         loginPageVisible = false
         loginInProgress = false
+    }
+
+    private fun hideLoginPage() {
+        if (!loginPageVisible) return
+        loginPageVisible = false
+        loginDeadline = SystemClock.uptimeMillis() + loginTimeoutMs
     }
 
     fun openMusic(): Boolean = open("https://vk.ru/audio")
@@ -270,7 +286,13 @@ internal class VkWebSession(
         val view = browser ?: return
         if (signingOut) return
         if (loginInProgress) {
-            checkSignedIn(view)
+            if (!loginPageVisible && SystemClock.uptimeMillis() >= loginDeadline) {
+                view.stopLoading()
+                status = context.getString(R.string.login_timed_out)
+                failSessionAction()
+            } else {
+                checkMobileSession(view)
+            }
             return
         }
         if (!bridgeAvailable) return
@@ -286,23 +308,33 @@ internal class VkWebSession(
         view.evaluateJavascript(musicSnapshotScript(documentGeneration), null)
     }
 
-    private fun checkSignedIn(view: WebView) {
+    private fun checkMobileSession(view: WebView) {
         val generation = documentGeneration
         val url = view.url ?: return
         if (!isMobileOrigin(Uri.parse(url))) return
         view.evaluateJavascript("""
             (() => {
-                if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin)) return false;
-                return [...document.querySelectorAll('a.vkuiTabbarItem__host')].some(el =>
+                if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin)) return;
+                const signedIn = [...document.querySelectorAll('a.vkuiTabbarItem__host')].some(el =>
                     el.origin === location.origin && el.pathname === '/menu' &&
                     /^Ещё(?:\s|\d|$)/.test(el.textContent.trim()) && el.getClientRects().length > 0);
+                if (signedIn) return 'signedIn';
+                if (location.pathname !== '/') return;
+                const input = document.querySelector('form[name="EnterPhoneOrMailForm"] input[name="login"]:not([type=hidden])');
+                if (input?.getClientRects().length) return 'login';
             })()
-        """.trimIndent()) { signedIn ->
-            if (signedIn == "true" && browser === view && documentGeneration == generation &&
-                view.url == url && loginInProgress) {
-                CookieManager.getInstance().flush()
-                loginRequired = false
-                cancelLogin()
+        """.trimIndent()) { state ->
+            if (browser !== view || documentGeneration != generation || view.url != url) return@evaluateJavascript
+            when (state) {
+                "\"signedIn\"" -> if (loginInProgress) {
+                    CookieManager.getInstance().flush()
+                    loginRequired = false
+                    cancelLogin()
+                }
+                "\"login\"" -> when {
+                    signingOut -> finishSignOut(success = true)
+                    loginInProgress -> loginPageVisible = true
+                }
             }
         }
     }
@@ -349,7 +381,10 @@ internal class VkWebSession(
 
     private fun failSessionAction() {
         if (signingOut) finishSignOut(success = false)
-        if (loginInProgress) cancelLogin()
+        if (loginInProgress) {
+            loginRequired = true
+            cancelLogin()
+        }
     }
 
     fun showWebContent(show: Boolean) {
@@ -586,6 +621,7 @@ internal class VkWebSession(
         uri.path?.matches(musicPath) == true
 
     private companion object {
+        const val loginTimeoutMs = 20_000L
         const val homeUrl = "https://vk.ru/"
         const val collectionUrl = "https://m.vk.ru/audio?section=my"
         const val collectionDataUrl = "https://m.vk.ru/.well-known/vkprototype-collection"

@@ -17,6 +17,7 @@
     <string name="playback_probe_failed">Не удалось запустить фоновый сервис</string>
     <string name="reopen">Открыть заново</string>
     <string name="load_failed">Не удалось открыть страницу VK</string>
+    <string name="login_timed_out">Не удалось дождаться страницы входа VK. Попробуйте ещё раз.</string>
     <string name="sign_out_failed">Не удалось выйти из аккаунта VK. Попробуйте ещё раз в настройках.</string>
     <string name="http_failed">Страница VK вернула HTTP %1$d</string>
     <string name="navigation_blocked">Переход за пределы VK заблокирован</string>

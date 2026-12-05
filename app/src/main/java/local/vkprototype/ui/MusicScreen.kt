@@ -381,10 +381,14 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         }
                                         session.status != null -> Column(Modifier.padding(20.dp)) {
                                             Text(session.status.orEmpty())
-                                            OutlinedButton(onClick = {
-                                                owner?.discardSession()
-                                                generation++
-                                            }) { Text("Открыть заново") }
+                                            if (loginRequired && session.available) {
+                                                OutlinedButton(onClick = ::openLogin) { Text("Повторить вход") }
+                                            } else {
+                                                OutlinedButton(onClick = {
+                                                    owner?.discardSession()
+                                                    generation++
+                                                }) { Text("Открыть заново") }
+                                            }
                                         }
                                         loginRequired -> Column(Modifier.padding(20.dp)) {
                                             TextButton(onClick = ::openLogin) { Text("Войти в VK") }
