@@ -48,6 +48,8 @@ internal class VkWebSession(
         private set
     var music by mutableStateOf<MusicSnapshot?>(null)
         private set
+    var trackActionPending by mutableStateOf(false)
+        private set
     var musicRoute by mutableStateOf(false)
         private set
     var loginInProgress by mutableStateOf(false)
@@ -64,6 +66,10 @@ internal class VkWebSession(
     @Volatile private var filterDocument: String? = null
     private var collectionPlayback: CollectionPlayback? = null
     private var collectionRequested = false
+    private var collectionNeedsReload = false
+    private var collectionPreview: MusicSnapshot? = null
+    private var searchMembershipLimit = 25
+    private var searchProbeResumeAt = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var loginDeadline = 0L
     private var signOutDeadline = 0L
@@ -103,15 +109,26 @@ internal class VkWebSession(
                     if (body.length > 800_000) return@addWebMessageListener
                     try {
                         val payload = JSONObject(body)
-                        if (payload.optInt("version") == 1 && payload.optInt("generation", -1) == documentGeneration &&
-                            payload.optBoolean("collectionData") == collectionData) {
+                        if (payload.optInt("version") == 1 && payload.optInt("generation", -1) == documentGeneration) {
+                            if (payload.optBoolean("preview")) {
+                                if (!collectionData && collectionNeedsReload && payload.optBoolean("loaded")) {
+                                    collectionPreview = parseMusicSnapshot(payload)
+                                        .takeIf { it.source == MusicSource.COLLECTION }
+                                }
+                                return@addWebMessageListener
+                            }
+                            if (payload.optBoolean("collectionData") != collectionData) return@addWebMessageListener
                             val more = collectionData && payload.optBoolean("more")
                             if (collectionData && !payload.optBoolean("loaded")) {
-                                if (!more) open(collectionUrl)
+                                if (!more) {
+                                    collectionPreview = null
+                                    open(collectionUrl)
+                                }
                                 return@addWebMessageListener
                             }
                             val snapshot = parseMusicSnapshot(payload)
                             val pending = collectionPlayback
+                            if (trackActionPending && pending == null) return@addWebMessageListener
                             if (pending != null) {
                                 if (snapshot.source != MusicSource.COLLECTION || snapshot.rows.isEmpty()) return@addWebMessageListener
                                 if (snapshot.rows.none { it.key == pending.row.key }) {
@@ -130,6 +147,7 @@ internal class VkWebSession(
                                 }).take(1_000))
                             } else {
                                 music = snapshot
+                                if (collectionData) collectionPreview = null
                             }
                             if (pending != null) finishCollectionPage(true)
                             if (!playbackRequested && music?.player?.playing == true) {
@@ -175,7 +193,7 @@ internal class VkWebSession(
                     if (!isLoginSurface(Uri.parse(url))) hideLoginPage()
                     filterDocument = url.takeIf { isMobileMusic(Uri.parse(it)) }
                     setPlaybackRequested(view, false)
-                    if (collectionPlayback == null) music = null
+                    if (collectionPlayback == null && (url != collectionDataUrl || collectionPreview == null)) music = null
                     status = null
                 }
 
@@ -268,8 +286,13 @@ internal class VkWebSession(
 
     fun openCollection() {
         if (music?.source == MusicSource.COLLECTION) return
-        if (!musicRoute || music?.source == MusicSource.CHART) {
-            open(if (bridgeAvailable) collectionDataUrl else collectionUrl)
+        if (collectionNeedsReload || !musicRoute || music?.source == MusicSource.CHART) {
+            val preview = collectionPreview
+            val url = if (bridgeAvailable) collectionDataUrl else collectionUrl
+            if (open(url)) {
+                collectionNeedsReload = false
+                music = preview
+            }
         } else {
             collectionRequested = true
             refreshMusic()
@@ -277,6 +300,7 @@ internal class VkWebSession(
     }
 
     fun search(query: String) {
+        searchMembershipLimit = 25
         val url = Uri.parse("https://m.vk.ru/audio").buildUpon()
             .appendQueryParameter("section", "general").appendQueryParameter("q", query.take(160)).build()
         open(url.toString())
@@ -305,7 +329,60 @@ internal class VkWebSession(
             """) {}
         }
         if (!musicRoute) return
+        val snapshot = music
+        if (!trackActionPending && snapshot?.source == MusicSource.SEARCH &&
+            SystemClock.uptimeMillis() >= searchProbeResumeAt) {
+            view.evaluateJavascript(searchMembershipScript(snapshot.query, searchMembershipLimit), null)
+        }
         view.evaluateJavascript(musicSnapshotScript(documentGeneration), null)
+    }
+
+    fun inspectSearchRows(count: Int) {
+        searchMembershipLimit = count.coerceAtMost(1_000)
+    }
+
+    fun changeCollection(source: MusicSource, query: String, row: MusicRow, onResult: (Boolean) -> Unit) {
+        val view = browser ?: return onResult(false)
+        if (trackActionPending || collectionPlayback != null || signingOut) return onResult(false)
+        trackActionPending = true
+        fun finish(success: Boolean) {
+            trackActionPending = false
+            if (success && source != MusicSource.COLLECTION) {
+                collectionNeedsReload = true
+                collectionPreview = null
+                view.evaluateJavascript(fetchCollectionScript(documentGeneration, preview = true), null)
+            }
+            refreshMusic()
+            onResult(success)
+        }
+        fun run(target: MusicRow) {
+            val url = view.url
+            val generation = documentGeneration
+            if (browser !== view || url == null || !isMobileMusic(Uri.parse(url))) return finish(false)
+            fun current() = browser === view && documentGeneration == generation && view.url == url
+            val deadline = SystemClock.uptimeMillis() + 15_000
+            fun poll() {
+                if (!current() || SystemClock.uptimeMillis() >= deadline) return finish(false)
+                view.evaluateJavascript("window.vkAndroidCollectionAction") { result ->
+                    when {
+                        !current() -> finish(false)
+                        result == "\"pending\"" -> handler.postDelayed({ poll() }, 200)
+                        else -> finish(result == "\"success\"")
+                    }
+                }
+            }
+            view.evaluateJavascript(collectionActionScript(source, query, target)) {
+                if (current() && it == "true") poll() else finish(false)
+            }
+        }
+        if (source == MusicSource.COLLECTION && view.url == collectionDataUrl) {
+            withCollectionPage(row) { ready ->
+                val target = music?.rows?.singleOrNull {
+                    it.key == row.key && it.title == row.title && it.artist == row.artist
+                }
+                if (ready && target != null) run(target) else finish(false)
+            }
+        } else run(row)
     }
 
     private fun checkMobileSession(view: WebView) {
@@ -372,6 +449,8 @@ internal class VkWebSession(
         handler.removeCallbacks(signOutStep)
         signingOut = false
         if (success) {
+            collectionNeedsReload = false
+            collectionPreview = null
             CookieManager.getInstance().flush()
             loginRequired = true
         } else {
@@ -392,20 +471,24 @@ internal class VkWebSession(
         else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
-    fun playRow(expected: MusicSource, query: String, row: MusicRow, allowCollapse: Boolean = true,
+    fun playRow(expected: MusicSource, query: String, row: MusicRow, allowCollapse: Boolean = true, probeRetries: Int = 12,
                 onResult: (Boolean) -> Unit) {
+        if (trackActionPending) return onResult(false)
         val view = browser ?: return onResult(false)
         if (expected == MusicSource.COLLECTION && (view.url == collectionDataUrl || collectionPlayback != null)) {
             withCollectionPage(row) { ready ->
                 val playable = if (ready) music?.rows?.firstOrNull {
                     it.key == row.key && it.title == row.title && it.artist == row.artist
                 } else null
-                if (playable != null) playRow(expected, query, playable, allowCollapse, onResult) else onResult(false)
+                if (playable != null) playRow(expected, query, playable, allowCollapse, onResult = onResult)
+                else onResult(false)
             }
             return
         }
+        if (expected == MusicSource.SEARCH) searchProbeResumeAt = SystemClock.uptimeMillis() + 1_000
         evaluateMusic("""
             if (source !== "${expected.name}" || query !== ${JSONObject.quote(query)}) return false;
+            if (source === 'SEARCH' && window.vkAndroidSearchProbe) return 'probing';
             const el = nodes[${row.index}];
             if (!el || identify(el, ${row.index}) !== ${JSONObject.quote(row.key)} ||
                 titleOf(el) !== ${JSONObject.quote(row.title)} || artistOf(el) !== ${JSONObject.quote(row.artist)}) return false;
@@ -421,7 +504,14 @@ internal class VkWebSession(
             return vp && (source === 'SEARCH' ? el.contains(hit) : button.contains(hit)) ?
                 [(x-vp.offsetLeft)/vp.width, (y-vp.offsetTop)/vp.height] : false;
         """) { result ->
-            if (result == "\"collapsed\"") {
+            if (result == "\"probing\"" && probeRetries > 0) {
+                val generation = documentGeneration
+                view.postDelayed({
+                    if (generation == documentGeneration && browser === view) {
+                        playRow(expected, query, row, allowCollapse, probeRetries - 1, onResult)
+                    } else onResult(false)
+                }, 150)
+            } else if (result == "\"collapsed\"") {
                 val generation = documentGeneration
                 view.postDelayed({
                     if (generation == documentGeneration && browser === view) {

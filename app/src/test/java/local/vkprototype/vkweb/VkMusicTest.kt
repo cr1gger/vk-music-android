@@ -22,6 +22,16 @@ class VkMusicTest {
         assertEquals(listOf(0, 3), parsed.rows.map { it.index })
     }
 
+    @Test fun parsesSavedStateAndPreservesIndexesAcrossDeletedNullRows() {
+        val parsed = parseMusicSnapshot(JSONObject("""
+            {"rows":[{"key":"1","title":"Saved","saved":true},null,
+              {"key":"2","title":"Unknown"},{"key":"3","title":"Not saved","saved":false}]}
+        """))
+        assertEquals(listOf("1", "2", "3"), parsed.rows.map { it.key })
+        assertEquals(listOf(0, 2, 3), parsed.rows.map { it.index })
+        assertEquals(listOf(true, null, false), parsed.rows.map { it.saved })
+    }
+
     @Test fun rejectsOutOfRangeFractionsAndUnknownModes() {
         val parsed = parseMusicSnapshot(JSONObject("""
             {"player":{"title":"Track","position":-0.1,"buffered":1.1,"shuffle":"on","repeat":null}}

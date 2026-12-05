@@ -10,6 +10,7 @@ internal data class MusicRow(
     val title: String,
     val artist: String,
     val duration: String,
+    val saved: Boolean? = null,
 )
 
 internal data class OnlinePlayer(
@@ -44,7 +45,7 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
             val title = item.optString("title").trim()
             if (key.isBlank() || key.length > 200 || title.isBlank()) continue
             add(MusicRow(key, index, title.take(300), item.optString("artist").take(300),
-                item.optString("duration").take(20)))
+                item.optString("duration").take(20), item.opt("saved") as? Boolean))
         }
     }
     val player = json.optJSONObject("player")?.let { item ->
@@ -62,11 +63,12 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
 
 internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
 
-internal fun fetchCollectionScript(generation: Int, more: Boolean = false): String = """
+internal fun fetchCollectionScript(generation: Int, more: Boolean = false, preview: Boolean = false): String = """
     (async () => {
         if (window.vkAndroidCollectionLoading) return;
         const more = $more;
-        const snapshot = {version: 1, generation: $generation, collectionData: true, more, source: 'COLLECTION', rows: []};
+        const snapshot = {version: 1, generation: $generation, collectionData: true, preview: $preview,
+            more, source: 'COLLECTION', rows: []};
         const url = more ? window.vkAndroidCollectionNext : '/audio?section=my';
         if (!url) return;
         window.vkAndroidCollectionLoading = true;
@@ -91,8 +93,10 @@ internal fun fetchCollectionScript(generation: Int, more: Boolean = false): Stri
             if (more) template.innerHTML = typeof data.data?.[0]?.[1] === 'string' ? data.data[0][1] : '';
             const href = template.content.querySelector('a.AudioSection__showMore--my')?.getAttribute('href');
             const next = href ? new URL(href, location.href) : null;
-            window.vkAndroidCollectionNext = next?.origin === location.origin && /^\/audios\d+$/.test(next.pathname) &&
-                next.searchParams.get('section') === 'my' && next.searchParams.has('start_from') ? next.href : null;
+            if (!$preview) {
+                window.vkAndroidCollectionNext = next?.origin === location.origin && /^\/audios\d+$/.test(next.pathname) &&
+                    next.searchParams.get('section') === 'my' && next.searchParams.has('start_from') ? next.href : null;
+            }
             snapshot.loaded = true;
         } catch (_) {
             snapshot.loaded = false;
@@ -128,6 +132,7 @@ internal fun musicScript(body: String): String = """
         const expanded = (part) => select('.AudioPlayerBottom--expanded .AudioPlayerBottomExpanded__' + part).find(shown);
         const collapsed = (part) => select('.AudioPlayerBottom--collapsed .AudioPlayerBottomCollapsed__' + part).find(shown);
         const click = (el) => { if (!enabled(el)) return false; el.click(); return true; };
+        const searchMembership = window.vkAndroidSearchMembership ??= new WeakMap();
         $body
     })()
 """.trimIndent()
@@ -150,9 +155,12 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     const title = clean(expanded('title') || collapsed('title'));
     const cover = expanded('photoImage')?.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)$/)?.[1];
     const loaded = expanded('progressLoaded')?.style.width || '';
-    const rows = nodes.slice(0, 1000).map((el, i) => ({
+    const rows = nodes.slice(0, 1000).map((el, i) =>
+        source === 'COLLECTION' && el.classList.contains('ai_deleted') ? null : ({
         key: identify(el, i), title: titleOf(el), artist: artistOf(el),
-        duration: clean(el.querySelector('.ai_dur')).slice(0, 20)
+        duration: clean(el.querySelector('.ai_dur')).slice(0, 20),
+        saved: source === 'CHART' ? el.classList.contains('ai_added') :
+            source === 'SEARCH' ? searchMembership.get(el) : undefined
     }));
     window.vkAndroidMusic.postMessage(JSON.stringify({
         version: 1, generation: $generation, source, query: query.slice(0, 160), rows,

@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -116,6 +119,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var pendingRemoval by remember(session) { mutableStateOf<MusicRow?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     var availableRelease by remember { mutableStateOf<AvailableRelease?>(null) }
     var checkingRelease by remember { mutableStateOf(false) }
@@ -166,7 +170,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     fun select(next: MusicSource) {
-        if (loginInProgress || loginRequired || signingOut) return
+        if (loginInProgress || loginRequired || signingOut || session?.trackActionPending == true) return
         source = next
         notice = null
         loading = true
@@ -191,6 +195,14 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         notice = null
         session?.sendPlayerCommand(command, percent) {
             if (!it) notice = "Команда VK сейчас недоступна"
+        }
+    }
+
+    fun changeCollection(track: MusicRow) {
+        notice = null
+        session?.changeCollection(source, snapshot?.query.orEmpty(), track) { success ->
+            if (!success) notice = if (source == MusicSource.COLLECTION) "VK не подтвердил удаление трека"
+            else "VK не подтвердил добавление трека"
         }
     }
 
@@ -237,6 +249,20 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         surfaceContainerHigh = Color(0xFFEAE3F3), onSurface = Color(0xFF20192C),
         onSurfaceVariant = Color(0xFF5C5367),
     )) {
+        pendingRemoval?.let { track ->
+            AlertDialog(
+                onDismissRequest = { pendingRemoval = null },
+                title = { Text("Удалить из моей музыки?") },
+                text = { Text(track.title) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingRemoval = null
+                        changeCollection(track)
+                    }) { Text("Удалить") }
+                },
+                dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Отмена") } },
+            )
+        }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()) {
             if (owner != null) key(owner, generation) {
                 AndroidView(
@@ -282,6 +308,8 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             tab = "Музыка"
                                         }
                                     }) { Text("Выйти из аккаунта VK") }
+                                    Text("Версия приложения ${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.bodyMedium)
                                     val release = availableRelease
                                     val progress = downloadProgress
                                     OutlinedButton(enabled = !checkingRelease && progress == null, onClick = {
@@ -354,6 +382,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                     }
                                     if (source == MusicSource.SEARCH) {
                                         fun search() {
+                                            if (session?.trackActionPending == true) return
                                             query = draft.trim()
                                             focus.clearFocus()
                                             if (query.isNotBlank()) select(MusicSource.SEARCH)
@@ -396,12 +425,21 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         !session.bridgeAvailable -> Text("Обновите Android System WebView.", Modifier.padding(20.dp))
                                         source == MusicSource.SEARCH && query.isBlank() -> Unit
                                         matching && snapshot.rows.isNotEmpty() -> savedStates.SaveableStateProvider(source.name) {
-                                            MusicList(source, snapshot.rows, query, player, { session.loadMore(source) }) { track ->
-                                                notice = null
-                                                session.playRow(source, snapshot.query, track) {
-                                                    if (!it) notice = "Трек сейчас недоступен в VK"
-                                                }
-                                            }
+                                            MusicList(
+                                                source, snapshot.rows, query, player, session.trackActionPending,
+                                                loadMore = { session.loadMore(source) },
+                                                inspectSearchRows = session::inspectSearchRows,
+                                                changeCollection = { track ->
+                                                    if (source == MusicSource.COLLECTION) pendingRemoval = track
+                                                    else changeCollection(track)
+                                                },
+                                                play = { track ->
+                                                    notice = null
+                                                    session.playRow(source, snapshot.query, track) {
+                                                        if (!it) notice = "Трек сейчас недоступен в VK"
+                                                    }
+                                                },
+                                            )
                                         }
                                         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                                         else -> Column(Modifier.padding(20.dp)) {
@@ -456,15 +494,19 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
 
 @Composable
 private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, player: OnlinePlayer?,
-                      loadMore: () -> Unit, play: (MusicRow) -> Unit) {
+                      actionPending: Boolean, loadMore: () -> Unit, inspectSearchRows: (Int) -> Unit,
+                      changeCollection: (MusicRow) -> Unit, play: (MusicRow) -> Unit) {
     var count by rememberSaveable(source, query) { mutableIntStateOf(25) }
+    LaunchedEffect(source, query, count) {
+        if (source == MusicSource.SEARCH) inspectSearchRows(count)
+    }
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
         itemsIndexed(rows.take(count), key = { _, row -> "${row.index}-${row.key}" }) { index, row ->
             val current = player?.title == row.title && player.artist == row.artist
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(if (current) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent)
-                    .clickable(role = Role.Button) { play(row) }.heightIn(min = 60.dp)
+                    .clickable(enabled = !actionPending, role = Role.Button) { play(row) }.heightIn(min = 60.dp)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -489,11 +531,22 @@ private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, 
                 }
                 if (row.duration.isNotBlank() && row.duration != "0:00") Text(row.duration, style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val removing = source == MusicSource.COLLECTION
+                IconButton(
+                    onClick = { changeCollection(row) },
+                    enabled = !actionPending && row.saved != true,
+                ) {
+                    when {
+                        removing -> Icon(Icons.Default.Delete, "Удалить из моей музыки")
+                        row.saved == true -> Icon(Icons.Default.Check, "В моей музыке")
+                        else -> Icon(Icons.Default.Add, "Добавить в мою музыку")
+                    }
+                }
             }
         }
         if (count < rows.size || source == MusicSource.COLLECTION || source == MusicSource.CHART && rows.size < 100) {
             item {
-                TextButton(onClick = {
+                TextButton(enabled = !actionPending, onClick = {
                     if (count >= rows.size) loadMore()
                     count += 25
                 }) { Text("Показать ещё") }
