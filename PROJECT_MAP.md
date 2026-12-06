@@ -21,7 +21,9 @@
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK и разбор пакета нативным клиентом |
 | [VkCollectionAction.kt](app/src/main/java/local/vkprototype/vkweb/VkCollectionAction.kt) | Действия со строками мобильного VK, проверка сохранённых треков и подтверждение изменений коллекции |
-| [PlaybackProbeService.kt](app/src/main/java/local/vkprototype/playback/PlaybackProbeService.kt) | Владелец WebView. Activity подключается через локальный Binder. Тестовый режим foreground `mediaPlayback` включает системную MediaSession и уведомление |
+| [VkOfflineDownload.kt](app/src/main/java/local/vkprototype/vkweb/VkOfflineDownload.kt) | Получение DASH-манифеста выбранной записи без запуска веб-плеера и загрузка целого аудиообъекта |
+| [OfflineLibrary.kt](app/src/main/java/local/vkprototype/data/OfflineLibrary.kt), [OfflinePlayer.kt](app/src/main/java/local/vkprototype/playback/OfflinePlayer.kt) | Хранение «Избранного» во внутренней папке приложения и локальное воспроизведение через `MediaPlayer` |
+| [PlaybackProbeService.kt](app/src/main/java/local/vkprototype/playback/PlaybackProbeService.kt), [TrackArtwork.kt](app/src/main/java/local/vkprototype/data/TrackArtwork.kt) | Владелец WebView и локального плеера. Общая MediaSession и уведомление `mediaPlayback` для управления из шторки и с экрана блокировки. Обложки для системного и экранного плееров загружает общий декодер |
 | [AppRelease.kt](app/src/main/java/local/vkprototype/data/AppRelease.kt), [android.yml](.github/workflows/android.yml) | Манифест обновления, скачивание и проверка APK, сборка, подпись и выпуск APK из тега |
 | [UpdateFileProvider.kt](app/src/main/java/local/vkprototype/data/UpdateFileProvider.kt), [update_file_paths.xml](app/src/main/res/xml/update_file_paths.xml) | Временный доступ системного установщика к APK в кэше приложения |
 | [app/src/test](app/src/test) | Модульные проверки музыкальных снимков, манифеста и контрольной суммы обновления |

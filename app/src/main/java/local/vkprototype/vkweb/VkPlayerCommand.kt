@@ -60,8 +60,9 @@ internal enum class VkPlayerCommand {
 }
 
 internal val readPlayerControls = playerScript("""
+    const previous = expanded('prev');
     return [enabled(control('play')), enabled(control('pause')),
-        enabled(expanded('prev')), enabled(control('next'))];
+        previous ? enabled(previous) : enabled(collapsed('info')) && enabled(control('next')), enabled(control('next'))];
 """)
 
 private fun playerScript(body: String): String = """

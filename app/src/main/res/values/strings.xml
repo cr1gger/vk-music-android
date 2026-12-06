@@ -11,10 +11,8 @@
     <string name="next">Следующий</string>
     <string name="seek_percent">Перемотка · %1$d%%</string>
     <string name="command_unavailable">Команда VK сейчас недоступна</string>
-    <string name="playback_probe_channel">Тест фонового воспроизведения VK</string>
-    <string name="playback_probe_start">Включить фоновый тест</string>
-    <string name="playback_probe_stop">Завершить фоновый тест</string>
-    <string name="playback_probe_failed">Не удалось запустить фоновый сервис</string>
+    <string name="playback_channel">Воспроизведение музыки</string>
+    <string name="stop_playback">Остановить</string>
     <string name="reopen">Открыть заново</string>
     <string name="load_failed">Не удалось открыть страницу VK</string>
     <string name="login_timed_out">Не удалось дождаться страницы входа VK. Попробуйте ещё раз.</string>

@@ -22,11 +22,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import local.vkprototype.R
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
 
 internal data class VkPlayerControls(
     val canPlay: Boolean,
@@ -469,6 +473,38 @@ internal class VkWebSession(
     fun showWebContent(show: Boolean) {
         importantForAccessibility = if (show) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    suspend fun downloadTrack(source: MusicSource, row: MusicRow, audio: File, cover: File): Long {
+        val view = browser ?: throw IOException("VK WebView is closed")
+        val generation = documentGeneration
+        if (source == MusicSource.SEARCH || music?.source != source || music?.rows?.none { it.key == row.key } != false ||
+            loginInProgress || loginRequired || signingOut || view.evaluateOffline(offlineSourceScript(row)) != "true"
+        ) throw IOException("Track is unavailable in the current VK list")
+        val result = withTimeoutOrNull(8_000) {
+            var ready: JSONObject? = null
+            while (ready == null && view === browser && generation == documentGeneration) {
+                val value = view.evaluateOffline("""
+                    (() => {
+                        const result = window.vkAndroidOfflineSource;
+                        if (!result || result.state === 'pending') return null;
+                        delete window.vkAndroidOfflineSource;
+                        return result;
+                    })()
+                """.trimIndent())
+                if (value != null && value != "null") ready = JSONObject(value)
+                else delay(150)
+            }
+            ready
+        }
+        if (result?.optString("state") != "ready") throw IOException("Full audio source is unavailable")
+        return downloadVkOfflineFiles(result, audio, cover, view.settings.userAgentString)
+    }
+
+    fun pauseForOffline() {
+        val view = browser ?: return
+        setPlaybackRequested(view, false)
+        if (music?.player?.playing == true) sendPlayerCommand(VkPlayerCommand.PAUSE, onResult = {})
     }
 
     fun playRow(expected: MusicSource, query: String, row: MusicRow, allowCollapse: Boolean = true, probeRetries: Int = 12,

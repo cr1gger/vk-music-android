@@ -26,6 +26,8 @@ internal data class OnlinePlayer(
     val cover: String?,
     val shuffle: Boolean?,
     val repeat: Boolean?,
+    val durationMs: Long? = null,
+    val positionMs: Long? = null,
 )
 
 internal data class MusicSnapshot(
@@ -56,7 +58,8 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
             fraction("buffered"), item.optString("elapsed").take(12), item.optString("remaining").take(12),
             item.optBoolean("canSeek"), item.optBoolean("playing"),
             item.optBoolean("expanded"), item.optString("cover").takeIf { it.isNotBlank() && it.length <= 2048 },
-            item.opt("shuffle") as? Boolean, item.opt("repeat") as? Boolean)
+            item.opt("shuffle") as? Boolean, item.opt("repeat") as? Boolean,
+            item.optLong("durationMs").takeIf { it > 0 }, item.optLong("positionMs", -1).takeIf { it >= 0 })
     }
     return MusicSnapshot(source, json.optString("query").take(160), rows, player)
 }
@@ -86,10 +89,13 @@ internal fun fetchCollectionScript(generation: Int, more: Boolean = false, previ
             template.innerHTML = html;
             const text = (node, selector, limit) => (node.querySelector(selector)?.textContent || '').trim().slice(0, limit);
             const selector = more ? '.audio_item[data-id]' : '$COLLECTION_ROWS';
-            snapshot.rows = Array.from(template.content.querySelectorAll(selector)).slice(0, 1000).map(el => ({
-                key: el.dataset.id, title: text(el, '.ai_title', 300), artist: text(el, '.ai_artist', 300),
-                duration: text(el, '.ai_dur', 20)
-            }));
+            const audioRows = window.vkAndroidOfflineRows ??= new Map();
+            if (!more && !$preview) audioRows.clear();
+            snapshot.rows = Array.from(template.content.querySelectorAll(selector)).slice(0, 1000).map(el => {
+                if (el.dataset.audio && audioRows.size < 1000) audioRows.set(el.dataset.id, el.dataset.audio);
+                return {key: el.dataset.id, title: text(el, '.ai_title', 300),
+                    artist: text(el, '.ai_artist', 300), duration: text(el, '.ai_dur', 20)};
+            });
             if (more) template.innerHTML = typeof data.data?.[0]?.[1] === 'string' ? data.data[0][1] : '';
             const href = template.content.querySelector('a.AudioSection__showMore--my')?.getAttribute('href');
             const next = href ? new URL(href, location.href) : null;
@@ -153,7 +159,24 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
         return [...el.classList].some(c => c.endsWith('--active'));
     };
     const title = clean(expanded('title') || collapsed('title'));
-    const cover = expanded('photoImage')?.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)$/)?.[1];
+    const artist = clean(expanded('performer') || collapsed('performer'));
+    const elapsed = clean(expanded('progressTimeListened'));
+    const remaining = clean(expanded('progressTimeRemained'));
+    const toSeconds = value => {
+        value = value.replace(/^[-?]/, '');
+        return /^\d{1,3}(?::[0-5]\d){1,2}$/.test(value) ?
+            value.split(':').reduce((total, part) => total * 60 + Number(part), 0) : null;
+    };
+    const playedSeconds = toSeconds(elapsed);
+    const remainingSeconds = toSeconds(remaining);
+    const matchingRows = title ? nodes.filter(el => titleOf(el) === title && artistOf(el) === artist) : [];
+    let activeTrack;
+    try { if (matchingRows.length === 1) activeTrack = JSON.parse(matchingRows[0].dataset.audio); } catch (_) {}
+    const knownDuration = playedSeconds !== null && remainingSeconds !== null ? playedSeconds + remainingSeconds :
+        Number(activeTrack?.[5]);
+    const durationMs = knownDuration > 0 ? Math.round(knownDuration * 1000) : null;
+    const cover = expanded('photoImage')?.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)$/)?.[1] ||
+        (typeof activeTrack?.[14] === 'string' ? activeTrack[14].split(',').find(value => value.startsWith('https:')) : null);
     const loaded = expanded('progressLoaded')?.style.width || '';
     const rows = nodes.slice(0, 1000).map((el, i) =>
         source === 'COLLECTION' && el.classList.contains('ai_deleted') ? null : ({
@@ -165,9 +188,9 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     window.vkAndroidMusic.postMessage(JSON.stringify({
         version: 1, generation: $generation, source, query: query.slice(0, 160), rows,
         player: title ? {
-            title, artist: clean(expanded('performer') || collapsed('performer')),
+            title, artist,
             position: fraction(slider), buffered: loaded.endsWith('%') ? Number.parseFloat(loaded) / 100 : null,
-            elapsed: clean(expanded('progressTimeListened')), remaining: clean(expanded('progressTimeRemained')),
+            elapsed, remaining, durationMs, positionMs: playedSeconds === null ? null : playedSeconds * 1000,
             canSeek: enabled(bar) && !bar.classList.contains('AudioPlayerBottomExpanded__progressBar--disabled'),
             playing: enabled(expanded('pause') || collapsed('pause')),
             expanded: !!expanded('handle'), cover, shuffle: mode(expanded('shuffle')), repeat: mode(expanded('repeat'))

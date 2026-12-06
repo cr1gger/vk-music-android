@@ -4,7 +4,6 @@ import android.content.Context
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
 import android.widget.FrameLayout
@@ -63,25 +62,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import local.vkprototype.BuildConfig
 import local.vkprototype.R
 import local.vkprototype.data.AvailableRelease
 import local.vkprototype.data.downloadReleaseApk
+import local.vkprototype.data.loadTrackArtwork
 import local.vkprototype.data.readLatestRelease
 import local.vkprototype.playback.PlaybackProbeService
 import local.vkprototype.vkweb.MusicRow
 import local.vkprototype.vkweb.MusicSource
 import local.vkprototype.vkweb.OnlinePlayer
 import local.vkprototype.vkweb.VkPlayerCommand
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
 import org.json.JSONException
 import kotlin.math.roundToInt
 
@@ -106,14 +101,17 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
     val session = owner?.session
     val snapshot = session?.music
-    val player = snapshot?.player
+    val offline = owner?.offline
+    val localTrack = offline?.track
+    val player = offline?.state ?: snapshot?.player
     val loginInProgress = session?.loginInProgress == true
     val loginRequired = session?.loginRequired == true
     val signingOut = session?.signingOut == true
     val savedStates = rememberSaveableStateHolder()
     var source by rememberSaveable { mutableStateOf(MusicSource.COLLECTION) }
+    var favoritesSelected by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("Музыка") }
-    val showLogin = loginInProgress && session?.loginPageVisible == true && tab == "Музыка"
+    val showLogin = loginInProgress && session?.loginPageVisible == true && tab == "Музыка" && !favoritesSelected
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -170,6 +168,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     fun select(next: MusicSource) {
+        favoritesSelected = false
         if (loginInProgress || loginRequired || signingOut || session?.trackActionPending == true) return
         source = next
         notice = null
@@ -188,12 +187,12 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
 
     fun fullPlayer(open: Boolean) {
         showPlayer = open
-        session?.showPlayer(open) { if (!it && open) notice = "Плеер VK не развернулся" }
+        if (localTrack == null) session?.showPlayer(open) { if (!it && open) notice = "Плеер VK не развернулся" }
     }
 
     fun command(command: VkPlayerCommand, percent: Int = 0) {
         notice = null
-        session?.sendPlayerCommand(command, percent) {
+        owner?.command(command, percent) {
             if (!it) notice = "Команда VK сейчас недоступна"
         }
     }
@@ -207,14 +206,14 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     LaunchedEffect(session, loginInProgress, loginRequired) {
-        if (session?.status == null) select(source)
+        if (!favoritesSelected && session?.status == null) select(source)
     }
 
     LaunchedEffect(session) {
         if (session == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                session.refreshMusic()
+                owner?.refreshVisibleMusic()
                 delay(800)
             }
         }
@@ -228,10 +227,11 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
             loading = false
         }
     }
-    BackHandler(showPlayer || tab != "Музыка" || loginInProgress) {
+    BackHandler(showPlayer || tab != "Музыка" || favoritesSelected || loginInProgress) {
         when {
             showPlayer -> fullPlayer(false)
             tab != "Музыка" -> tab = "Музыка"
+            favoritesSelected -> select(source)
             loginInProgress -> session?.cancelLogin()
         }
     }
@@ -367,11 +367,17 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp)) {
                                         listOf(MusicSource.COLLECTION to "Моя музыка", MusicSource.CHART to "Чарт",
-                                            MusicSource.SEARCH to "Поиск").forEach { (item, label) ->
-                                            val selected = source == item
+                                            null to "Избранное", MusicSource.SEARCH to "Поиск").forEach { (item, label) ->
+                                            val selected = if (item == null) favoritesSelected
+                                                else !favoritesSelected && source == item
                                             Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                                                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                                .selectable(selected, role = Role.Tab, onClick = { select(item) })
+                                                .selectable(selected, role = Role.Tab, onClick = {
+                                                    if (item == null) {
+                                                        favoritesSelected = true
+                                                        notice = null
+                                                    } else select(item)
+                                                })
                                                 .heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 9.dp),
                                                 contentAlignment = Alignment.Center) {
                                                 Text(label, style = MaterialTheme.typography.labelLarge,
@@ -380,7 +386,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             }
                                         }
                                     }
-                                    if (source == MusicSource.SEARCH) {
+                                    if (!favoritesSelected && source == MusicSource.SEARCH) {
                                         fun search() {
                                             if (session?.trackActionPending == true) return
                                             query = draft.trim()
@@ -399,6 +405,30 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         }
                                     }
                                     when {
+                                        favoritesSelected -> {
+                                            val favorites = owner?.favorites.orEmpty()
+                                            if (favorites.isEmpty()) Text("Сохранённых треков пока нет", Modifier.padding(20.dp))
+                                            else savedStates.SaveableStateProvider("favorites") {
+                                                LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                                    itemsIndexed(favorites, key = { _, track -> track.key }) { _, track ->
+                                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                                            .background(if (track == localTrack) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent)
+                                                            .clickable(role = Role.Button) { owner?.playOffline(track) }
+                                                            .heightIn(min = 60.dp).padding(horizontal = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically) {
+                                                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                                    style = MaterialTheme.typography.bodySmall)
+                                                            }
+                                                            IconButton(onClick = { owner?.removeOffline(track) }) {
+                                                                Icon(Icons.Default.Delete, "Удалить сохранённый трек")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         session == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                                         signingOut -> Column(Modifier.padding(20.dp)) {
                                             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -433,9 +463,12 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                     if (source == MusicSource.COLLECTION) pendingRemoval = track
                                                     else changeCollection(track)
                                                 },
+                                                savedKeys = owner?.favorites.orEmpty().mapTo(mutableSetOf()) { it.key },
+                                                savingKey = owner?.saving,
+                                                saveOffline = { track -> owner?.saveTrack(source, track) },
                                                 play = { track ->
                                                     notice = null
-                                                    session.playRow(source, snapshot.query, track) {
+                                                    owner?.playOnline(source, snapshot.query, track) {
                                                         if (!it) notice = "Трек сейчас недоступен в VK"
                                                     }
                                                 },
@@ -455,7 +488,8 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                 }
                             }
                         }
-                        notice?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        if (owner?.saving != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        (notice ?: owner?.offlineNotice ?: offline?.error)?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             color = MaterialTheme.colorScheme.error) }
                         if (player != null) {
                             MiniPlayer(player, { fullPlayer(true) }, ::command)
@@ -484,8 +518,9 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                     Icon(Icons.Default.KeyboardArrowDown, "К списку")
                 }
                 notice?.let { Text(it, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error) }
-                PlayerPanel(player, ::command) { repeat ->
-                    session?.changeMode(repeat) { if (!it) notice = "Режим VK недоступен" }
+                PlayerPanel(player, localTrack?.cover, ::command) { repeat ->
+                    if (localTrack != null) offline?.mode(repeat)
+                    else session?.changeMode(repeat) { if (!it) notice = "Режим VK недоступен" }
                 }
             }
         }
@@ -495,7 +530,8 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
 @Composable
 private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, player: OnlinePlayer?,
                       actionPending: Boolean, loadMore: () -> Unit, inspectSearchRows: (Int) -> Unit,
-                      changeCollection: (MusicRow) -> Unit, play: (MusicRow) -> Unit) {
+                      changeCollection: (MusicRow) -> Unit, savedKeys: Set<String>, savingKey: String?,
+                      saveOffline: (MusicRow) -> Unit, play: (MusicRow) -> Unit) {
     var count by rememberSaveable(source, query) { mutableIntStateOf(25) }
     LaunchedEffect(source, query, count) {
         if (source == MusicSource.SEARCH) inspectSearchRows(count)
@@ -531,6 +567,16 @@ private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, 
                 }
                 if (row.duration.isNotBlank() && row.duration != "0:00") Text(row.duration, style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (source != MusicSource.SEARCH) {
+                    val saved = row.key in savedKeys
+                    IconButton(onClick = { saveOffline(row) }, enabled = !saved && savingKey == null && !actionPending) {
+                        when {
+                            saved -> Icon(Icons.Default.Check, "Сохранено офлайн")
+                            savingKey == row.key -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            else -> Icon(Icons.Default.KeyboardArrowDown, "Сохранить для офлайна")
+                        }
+                    }
+                }
                 val removing = source == MusicSource.COLLECTION
                 IconButton(
                     onClick = { changeCollection(row) },
@@ -597,7 +643,7 @@ private fun PlayIcon(playing: Boolean, modifier: Modifier) {
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun PlayerPanel(player: OnlinePlayer?, command: (VkPlayerCommand, Int) -> Unit, mode: (Boolean) -> Unit) {
+private fun PlayerPanel(player: OnlinePlayer?, cover: File?, command: (VkPlayerCommand, Int) -> Unit, mode: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (player == null) {
@@ -605,7 +651,7 @@ private fun PlayerPanel(player: OnlinePlayer?, command: (VkPlayerCommand, Int) -
             return@Column
         }
         AlbumArt(player.cover, Modifier.align(Alignment.CenterHorizontally)
-            .widthIn(max = 340.dp).fillMaxWidth().aspectRatio(1f))
+            .widthIn(max = 340.dp).fillMaxWidth().aspectRatio(1f), cover)
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(player.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -663,51 +709,9 @@ private fun PlayerPanel(player: OnlinePlayer?, command: (VkPlayerCommand, Int) -
 }
 
 @Composable
-private fun AlbumArt(url: String?, modifier: Modifier) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, url) {
-        value = null
-        if (url == null) return@produceState
-        value = withContext(Dispatchers.IO) {
-            try {
-                val uri = URI(url)
-                val host = uri.host.orEmpty()
-                if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443) ||
-                    !host.endsWith(".vkuserphoto.ru") && !host.endsWith(".userapi.com")
-                ) return@withContext null
-                val connection = uri.toURL().openConnection() as HttpURLConnection
-                try {
-                    connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 3_000
-                    connection.readTimeout = 3_000
-                    if (connection.responseCode != 200 || connection.contentType?.startsWith("image/") != true) {
-                        return@withContext null
-                    }
-                    val bytes = connection.inputStream.use { input ->
-                        val output = ByteArrayOutputStream()
-                        val chunk = ByteArray(8192)
-                        while (true) {
-                            val n = input.read(chunk)
-                            if (n < 0) break
-                            if (output.size() + n > 1_000_000) return@withContext null
-                            output.write(chunk, 0, n)
-                        }
-                        output.toByteArray()
-                    }
-                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                    if (options.outWidth !in 1..4096 || options.outHeight !in 1..4096) return@withContext null
-                    options.inJustDecodeBounds = false
-                    options.inSampleSize = (maxOf(options.outWidth, options.outHeight) / 512).coerceAtLeast(1)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                } finally {
-                    connection.disconnect()
-                }
-            } catch (_: IOException) {
-                null
-            } catch (_: java.net.URISyntaxException) {
-                null
-            }
-        }
+private fun AlbumArt(url: String?, modifier: Modifier, local: File? = null) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, url, local) {
+        value = loadTrackArtwork(url, local)
     }
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center) {
