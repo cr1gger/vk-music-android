@@ -16,14 +16,14 @@
 | [gradlew.bat](gradlew.bat), [gradlew](gradlew) | Gradle Wrapper 8.13. Сборка и проверки на Windows с JDK 17 и Android SDK 36 — `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` |
 | [AndroidManifest.xml](app/src/main/AndroidManifest.xml) | Разрешения на интернет и установку обновлений, FileProvider и точка входа приложения `local.vkprototype` |
 | [MainActivity.kt](app/src/main/java/local/vkprototype/ui/MainActivity.kt), [MusicScreen.kt](app/src/main/java/local/vkprototype/ui/MusicScreen.kt) | Подключение сервиса, музыкальные вкладки и общее меню действий трека, мини-плеер, полноэкранный плеер, настройки с номером версии и заглушка сообщений |
-| [app/src/main/res/drawable](app/src/main/res/drawable) | Иконки музыки, паузы, переходов между треками и повтора |
+| [app/src/main/res/drawable](app/src/main/res/drawable), [ic_launcher.xml](app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml) | Иконки нативного интерфейса и адаптивный значок приложения |
 | [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | WebView, видимый только при входе, прямая загрузка коллекции, штатный выход VK в фоне, команды плеера и обработка ошибок |
 | [VkAdBlock.kt](app/src/main/java/local/vkprototype/vkweb/VkAdBlock.kt), [правила](app/src/main/assets/vk-adblock.txt) | Фильтр запросов музыкального WebView на базе adblock-client и AdGuard Russian filter |
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK и разбор пакета нативным клиентом |
 | [VkCollectionAction.kt](app/src/main/java/local/vkprototype/vkweb/VkCollectionAction.kt) | Действия со строками мобильного VK, проверка сохранённых треков и подтверждение изменений коллекции |
 | [VkOfflineDownload.kt](app/src/main/java/local/vkprototype/vkweb/VkOfflineDownload.kt) | Получение DASH-манифеста выбранной записи без запуска веб-плеера и загрузка целого аудиообъекта |
-| [OfflineLibrary.kt](app/src/main/java/local/vkprototype/data/OfflineLibrary.kt), [OfflinePlayer.kt](app/src/main/java/local/vkprototype/playback/OfflinePlayer.kt) | Хранение «Избранного» во внутренней папке приложения и локальное воспроизведение через `MediaPlayer` |
+| [OfflineLibrary.kt](app/src/main/java/local/vkprototype/data/OfflineLibrary.kt), [OfflinePlayer.kt](app/src/main/java/local/vkprototype/playback/OfflinePlayer.kt) | Хранение раздела «Загрузки» во внутренней папке приложения и локальное воспроизведение через `MediaPlayer` |
 | [PlaybackProbeService.kt](app/src/main/java/local/vkprototype/playback/PlaybackProbeService.kt), [TrackArtwork.kt](app/src/main/java/local/vkprototype/data/TrackArtwork.kt) | Владелец WebView и локального плеера. Общая MediaSession и уведомление `mediaPlayback` для управления из шторки и с экрана блокировки. Обложки для системного и экранного плееров загружает общий декодер |
 | [AppRelease.kt](app/src/main/java/local/vkprototype/data/AppRelease.kt), [android.yml](.github/workflows/android.yml) | Манифест обновления, скачивание и проверка APK, сборка, подпись и выпуск APK из тега |
 | [UpdateFileProvider.kt](app/src/main/java/local/vkprototype/data/UpdateFileProvider.kt), [update_file_paths.xml](app/src/main/res/xml/update_file_paths.xml) | Временный доступ системного установщика к APK в кэше приложения |
@@ -40,4 +40,4 @@
 | Навигация, настройки и хранение | [Интерфейс и данные](docs/IMPLEMENTATION_PLAN.md#интерфейс-и-данные) |
 | Проверки, сборка APK и релизы | [Проверка и выпуск](docs/IMPLEMENTATION_PLAN.md#проверка-и-выпуск) |
 
-Отладочный APK собирается в `app/build/outputs/apk/debug/app-debug.apk`. Системное имя на устройстве — «Музыка VK».
+Отладочный APK собирается в `app/build/outputs/apk/debug/app-debug.apk`. Системное имя в текущем коде — «Мой VK».

@@ -371,7 +371,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         listOf(MusicSource.COLLECTION to "Моя музыка", MusicSource.CHART to "Чарт",
-                                            null to "Избранное", MusicSource.SEARCH to "Поиск").forEach { (item, label) ->
+                                            null to "Загрузки", MusicSource.SEARCH to "Поиск").forEach { (item, label) ->
                                             val selected = if (item == null) favoritesSelected
                                                 else !favoritesSelected && source == item
                                             Box(Modifier.clip(CircleShape)
