@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -26,11 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -50,7 +50,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.datastore.preferences.core.edit
@@ -237,17 +239,17 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme(
-        primary = Color(0xFFC9BAFF), onPrimary = Color(0xFF221054),
-        primaryContainer = Color(0xFF38285F), onPrimaryContainer = Color(0xFFE9E0FF),
-        surface = Color(0xFF13121B), surfaceContainer = Color(0xFF201E2A),
-        surfaceContainerHigh = Color(0xFF2C2838), onSurface = Color(0xFFF4EFFB),
-        onSurfaceVariant = Color(0xFFCAC3D4),
+        primary = Color(0xFFACCCFF), onPrimary = Color(0xFF102E56),
+        primaryContainer = Color(0xFF233F63), onPrimaryContainer = Color(0xFFDBE9FF),
+        surface = Color(0xFF101319), surfaceContainer = Color(0xFF191E27),
+        surfaceContainerHigh = Color(0xFF232B38), onSurface = Color(0xFFF0F3FA),
+        onSurfaceVariant = Color(0xFFB7C2D2),
     ) else lightColorScheme(
-        primary = Color(0xFF5736A1), onPrimary = Color.White,
-        primaryContainer = Color(0xFFE9DFFF), onPrimaryContainer = Color(0xFF2D175F),
-        surface = Color(0xFFFBF9FF), surfaceContainer = Color(0xFFF1EDF8),
-        surfaceContainerHigh = Color(0xFFEAE3F3), onSurface = Color(0xFF20192C),
-        onSurfaceVariant = Color(0xFF5C5367),
+        primary = Color(0xFF245DAA), onPrimary = Color.White,
+        primaryContainer = Color(0xFFDCE9FF), onPrimaryContainer = Color(0xFF142F54),
+        surface = Color(0xFFF9FAFD), surfaceContainer = Color(0xFFEEF2F8),
+        surfaceContainerHigh = Color(0xFFE5ECF6), onSurface = Color(0xFF161E2C),
+        onSurfaceVariant = Color(0xFF536175),
     )) {
         pendingRemoval?.let { track ->
             AlertDialog(
@@ -280,10 +282,10 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                     }
                 }
             } else {
-                Surface(Modifier.fillMaxSize()) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(tab, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
@@ -363,14 +365,16 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                     }
                                 }
                                 else -> Column {
-                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).selectableGroup()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
                                         listOf(MusicSource.COLLECTION to "Моя музыка", MusicSource.CHART to "Чарт",
                                             null to "Избранное", MusicSource.SEARCH to "Поиск").forEach { (item, label) ->
                                             val selected = if (item == null) favoritesSelected
                                                 else !favoritesSelected && source == item
-                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                            Box(Modifier.clip(CircleShape)
                                                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                                                 .selectable(selected, role = Role.Tab, onClick = {
                                                     if (item == null) {
@@ -378,9 +382,9 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                         notice = null
                                                     } else select(item)
                                                 })
-                                                .heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 9.dp),
+                                                .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                                                 contentAlignment = Alignment.Center) {
-                                                Text(label, style = MaterialTheme.typography.labelLarge,
+                                                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
                                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                                     else MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
@@ -393,16 +397,19 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             focus.clearFocus()
                                             if (query.isNotBlank()) select(MusicSource.SEARCH)
                                         }
-                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically) {
-                                            OutlinedTextField(draft, { draft = it.take(160) }, Modifier.weight(1f),
-                                                singleLine = true, placeholder = { Text("Трек или исполнитель") },
-                                                leadingIcon = { Icon(Icons.Default.Search, null) },
-                                                shape = RoundedCornerShape(16.dp),
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                                keyboardActions = KeyboardActions(onSearch = { search() }))
-                                            TextButton(onClick = ::search, enabled = draft.isNotBlank()) { Text("Найти") }
-                                        }
+                                        OutlinedTextField(
+                                            draft, { draft = it.take(160) },
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                            singleLine = true, placeholder = { Text("Трек или исполнитель") },
+                                            trailingIcon = {
+                                                IconButton(onClick = ::search, enabled = draft.isNotBlank()) {
+                                                    Icon(Icons.Default.Search, "Найти")
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(onSearch = { search() }),
+                                        )
                                     }
                                     when {
                                         favoritesSelected -> {
@@ -411,19 +418,19 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             else savedStates.SaveableStateProvider("favorites") {
                                                 LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                                                     itemsIndexed(favorites, key = { _, track -> track.key }) { _, track ->
-                                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                                            .background(if (track == localTrack) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent)
-                                                            .clickable(role = Role.Button) { owner?.playOffline(track) }
-                                                            .heightIn(min = 60.dp).padding(horizontal = 10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically) {
-                                                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                                Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                                    style = MaterialTheme.typography.bodySmall)
-                                                            }
-                                                            IconButton(onClick = { owner?.removeOffline(track) }) {
-                                                                Icon(Icons.Default.Delete, "Удалить сохранённый трек")
-                                                            }
+                                                        TrackRow(
+                                                            track.title, track.artist, track.key == localTrack?.key,
+                                                            onPlay = { owner?.playOffline(track) },
+                                                            artwork = { AlbumArt(null, Modifier.size(44.dp), track.cover, 12.dp) },
+                                                        ) { close ->
+                                                            DropdownMenuItem(
+                                                                text = { Text("Удалить офлайн-копию") },
+                                                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                                                onClick = {
+                                                                    close()
+                                                                    owner?.removeOffline(track)
+                                                                },
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -492,14 +499,20 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                         (notice ?: owner?.offlineNotice ?: offline?.error)?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             color = MaterialTheme.colorScheme.error) }
                         if (player != null) {
-                            MiniPlayer(player, { fullPlayer(true) }, ::command)
+                            MiniPlayer(player, localTrack?.cover, { fullPlayer(true) }, ::command)
                         }
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                            val itemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            )
                             listOf("Музыка", "Сообщения", "Настройки").forEach { item ->
                                 NavigationBarItem(selected = tab == item, onClick = { tab = item },
+                                    colors = itemColors,
                                     icon = {
                                         when (item) {
-                                            "Музыка" -> Text("♫", style = MaterialTheme.typography.titleLarge)
+                                            "Музыка" -> Icon(painterResource(R.drawable.music_note), null)
                                             "Сообщения" -> Icon(Icons.Default.Email, null)
                                             else -> Icon(Icons.Default.Settings, null)
                                         }
@@ -512,15 +525,15 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
             }
         }
 
-        if (showPlayer) Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+        if (showPlayer) Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.surface) {
             Column {
                 IconButton(onClick = { fullPlayer(false) }, modifier = Modifier.padding(start = 12.dp)) {
                     Icon(Icons.Default.KeyboardArrowDown, "К списку")
                 }
                 notice?.let { Text(it, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error) }
-                PlayerPanel(player, localTrack?.cover, ::command) { repeat ->
-                    if (localTrack != null) offline?.mode(repeat)
-                    else session?.changeMode(repeat) { if (!it) notice = "Режим VK недоступен" }
+                PlayerPanel(player, localTrack?.cover, ::command) {
+                    if (localTrack != null) offline?.mode(true)
+                    else session?.changeMode(true) { if (!it) notice = "Режим VK недоступен" }
                 }
             }
         }
@@ -539,54 +552,56 @@ private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, 
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
         itemsIndexed(rows.take(count), key = { _, row -> "${row.index}-${row.key}" }) { index, row ->
             val current = player?.title == row.title && player.artist == row.artist
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(if (current) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent)
-                    .clickable(enabled = !actionPending, role = Role.Button) { play(row) }.heightIn(min = 60.dp)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    Modifier.size(36.dp).background(
-                        if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        RoundedCornerShape(9.dp),
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (source == MusicSource.CHART) "${index + 1}" else "♫",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                        color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                    if (row.artist.isNotBlank()) Text(row.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (row.duration.isNotBlank() && row.duration != "0:00") Text(row.duration, style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TrackRow(
+                row.title, row.artist, current,
+                enabled = !actionPending,
+                duration = row.duration,
+                onPlay = { play(row) },
+                artwork = {
+                    if (source == MusicSource.CHART) {
+                        Box(
+                            Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${index + 1}", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        AlbumArt(null, Modifier.size(44.dp), cornerRadius = 12.dp)
+                    }
+                },
+            ) { close ->
+                val removing = source == MusicSource.COLLECTION
+                DropdownMenuItem(
+                    text = {
+                        Text(when {
+                            removing -> "Удалить из моей музыки"
+                            row.saved == true -> "В моей музыке"
+                            else -> "Добавить в мою музыку"
+                        })
+                    },
+                    enabled = !actionPending && (removing || row.saved != true),
+                    onClick = {
+                        close()
+                        changeCollection(row)
+                    },
+                )
                 if (source != MusicSource.SEARCH) {
                     val saved = row.key in savedKeys
-                    IconButton(onClick = { saveOffline(row) }, enabled = !saved && savingKey == null && !actionPending) {
-                        when {
-                            saved -> Icon(Icons.Default.Check, "Сохранено офлайн")
-                            savingKey == row.key -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else -> Icon(Icons.Default.KeyboardArrowDown, "Сохранить для офлайна")
-                        }
-                    }
-                }
-                val removing = source == MusicSource.COLLECTION
-                IconButton(
-                    onClick = { changeCollection(row) },
-                    enabled = !actionPending && row.saved != true,
-                ) {
-                    when {
-                        removing -> Icon(Icons.Default.Delete, "Удалить из моей музыки")
-                        row.saved == true -> Icon(Icons.Default.Check, "В моей музыке")
-                        else -> Icon(Icons.Default.Add, "Добавить в мою музыку")
-                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(when {
+                                saved -> "Сохранено офлайн"
+                                savingKey == row.key -> "Сохраняем для офлайна…"
+                                else -> "Сохранить для офлайна"
+                            })
+                        },
+                        enabled = !saved && savingKey == null && !actionPending,
+                        onClick = {
+                            close()
+                            saveOffline(row)
+                        },
+                    )
                 }
             }
         }
@@ -602,7 +617,66 @@ private fun MusicList(source: MusicSource, rows: List<MusicRow>, query: String, 
 }
 
 @Composable
-private fun MiniPlayer(player: OnlinePlayer, open: () -> Unit, command: (VkPlayerCommand, Int) -> Unit) {
+private fun TrackRow(
+    title: String,
+    artist: String,
+    current: Boolean,
+    onPlay: () -> Unit,
+    artwork: @Composable () -> Unit,
+    enabled: Boolean = true,
+    duration: String = "",
+    actions: @Composable (close: () -> Unit) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onPlay,
+            )
+            .heightIn(min = 64.dp).padding(start = 8.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        artwork()
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = if (current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            if (artist.isNotBlank()) {
+                Text(artist, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, enabled = enabled) {
+                Icon(Icons.Default.MoreVert, "Действия с треком")
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Играть") },
+                    leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
+                    trailingIcon = {
+                        if (duration.isNotBlank() && duration != "0:00") {
+                            Text(duration, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    enabled = enabled,
+                    onClick = {
+                        menuOpen = false
+                        onPlay()
+                    },
+                )
+                actions { menuOpen = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayer(player: OnlinePlayer, cover: File?, open: () -> Unit, command: (VkPlayerCommand, Int) -> Unit) {
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -614,10 +688,7 @@ private fun MiniPlayer(player: OnlinePlayer, open: () -> Unit, command: (VkPlaye
                 .clickable(onClickLabel = "Открыть плеер", role = Role.Button, onClick = open)
                 .padding(start = 2.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center) {
-                    Text("♫", color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
+                AlbumArt(player.cover, Modifier.size(44.dp), cover, 12.dp)
                 Column(Modifier.weight(1f)) {
                     Text(player.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.SemiBold)
@@ -643,25 +714,30 @@ private fun PlayIcon(playing: Boolean, modifier: Modifier) {
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun PlayerPanel(player: OnlinePlayer?, cover: File?, command: (VkPlayerCommand, Int) -> Unit, mode: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun PlayerPanel(player: OnlinePlayer?, cover: File?, command: (VkPlayerCommand, Int) -> Unit, toggleRepeat: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         if (player == null) {
             Text("Плеер VK пока недоступен")
             return@Column
         }
-        AlbumArt(player.cover, Modifier.align(Alignment.CenterHorizontally)
-            .widthIn(max = 340.dp).fillMaxWidth().aspectRatio(1f), cover)
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        AlbumArt(player.cover, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f), cover)
+        Column(
+            Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(player.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             if (player.artist.isNotBlank()) Text(player.artist, style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
         var seek by remember(player.title, player.artist) { mutableStateOf<Float?>(null) }
         val position = player.position
         if (position != null) {
-            Column {
+            Column(Modifier.widthIn(max = 400.dp).fillMaxWidth()) {
                 Slider(
                     seek ?: position, { seek = it }, enabled = player.canSeek,
                     onValueChangeFinished = {
@@ -688,8 +764,11 @@ private fun PlayerPanel(player: OnlinePlayer?, cover: File?, command: (VkPlayerC
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = { command(VkPlayerCommand.PREVIOUS, 0) }, modifier = Modifier.size(56.dp)) {
                 Icon(painterResource(R.drawable.playback_previous), "Предыдущий трек", Modifier.size(32.dp))
             }
@@ -700,27 +779,37 @@ private fun PlayerPanel(player: OnlinePlayer?, cover: File?, command: (VkPlayerC
             IconButton(onClick = { command(VkPlayerCommand.NEXT, 0) }, modifier = Modifier.size(56.dp)) {
                 Icon(painterResource(R.drawable.playback_next), "Следующий трек", Modifier.size(32.dp))
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            FilterChip(player.shuffle == true, { mode(false) }, { Text("Перемешать") }, enabled = player.shuffle != null)
-            FilterChip(player.repeat == true, { mode(true) }, { Text("Повтор") }, enabled = player.repeat != null)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                IconToggleButton(
+                    checked = player.repeat == true,
+                    onCheckedChange = { toggleRepeat() },
+                    enabled = player.repeat != null,
+                    colors = IconButtonDefaults.iconToggleButtonColors(
+                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                ) {
+                    Icon(painterResource(R.drawable.playback_repeat), "Повтор трека")
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AlbumArt(url: String?, modifier: Modifier, local: File? = null) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, url, local) {
-        value = loadTrackArtwork(url, local)
+private fun AlbumArt(url: String?, modifier: Modifier, local: File? = null, cornerRadius: Dp = 24.dp) {
+    val bitmap = if (url == null && local == null) null else key(url, local) {
+        produceState<android.graphics.Bitmap?>(null) { value = loadTrackArtwork(url, local) }.value
     }
-    Box(modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+    Box(modifier.clip(RoundedCornerShape(cornerRadius)).background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center) {
-        val art = bitmap
-        if (art != null) {
-            Image(art.asImageBitmap(), contentDescription = "Обложка", modifier = Modifier.matchParentSize(),
+        if (bitmap != null) {
+            Image(bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop)
         } else {
-            Text("♫", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Icon(painterResource(R.drawable.music_note), null,
+                Modifier.fillMaxWidth(0.45f).aspectRatio(1f),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
     }
 }
