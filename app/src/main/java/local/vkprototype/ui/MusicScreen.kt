@@ -227,10 +227,13 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     fun select(next: MusicSource) {
+        // Navigating now would drop the collection change VK is still confirming.
+        if (session?.trackActionPending == true) return
         favoritesSelected = false
-        if (loginInProgress || loginRequired || signingOut || session?.trackActionPending == true) return
         source = next
         notice = null
+        // Without a VK session the tab still opens and shows the sign-in state; the effect below loads it after sign-in.
+        if (loginInProgress || loginRequired || signingOut) return
         loading = true
         when (next) {
             MusicSource.COLLECTION -> session?.openCollection()
@@ -423,7 +426,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                     singleLine = true,
                                     placeholder = { Text("Трек или исполнитель") },
                                     leadingIcon = {
-                                        IconButton(onClick = ::search, enabled = draft.isNotBlank()) { Icon(AppIcons.Search, "Найти") }
+                                        IconButton(onClick = { search() }, enabled = draft.isNotBlank()) { Icon(AppIcons.Search, "Найти") }
                                     },
                                     trailingIcon = {
                                         if (draft.isNotEmpty()) {
@@ -482,7 +485,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                     else -> "Проверить обновление"
                                                 },
                                                 updateEnabled = !checkingRelease && progress == null,
-                                                onUpdate = ::runUpdate,
+                                                onUpdate = { runUpdate() },
                                             )
                                         }
                                         Section.DOWNLOADS.name -> if (favorites.isEmpty()) {
@@ -507,7 +510,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                 }
                                                 session.status != null -> StateMessage(AppIcons.CloudOff, session.status.orEmpty()) {
                                                     if (loginRequired && session.available) {
-                                                        Button(onClick = ::openLogin) { Text("Повторить вход") }
+                                                        Button(onClick = { openLogin() }) { Text("Повторить вход") }
                                                     } else {
                                                         Button(onClick = {
                                                             owner?.discardSession()
@@ -517,7 +520,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                 }
                                                 loginRequired -> StateMessage(AppIcons.MusicNote, "Войдите в VK",
                                                     "Музыка загружается из вашего аккаунта ВКонтакте") {
-                                                    Button(onClick = ::openLogin) { Text("Войти в VK") }
+                                                    Button(onClick = { openLogin() }) { Text("Войти в VK") }
                                                 }
                                                 !session.bridgeAvailable -> StateMessage(AppIcons.CloudOff, "Обновите Android System WebView",
                                                     "Без новой версии WebView список музыки недоступен")
@@ -605,7 +608,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                 ) {
                                                     OutlinedButton(onClick = { select(list) }) { Text("Повторить") }
                                                     if (!listMatching || list == MusicSource.COLLECTION) {
-                                                        TextButton(onClick = ::openLogin) { Text("Войти в VK") }
+                                                        TextButton(onClick = { openLogin() }) { Text("Войти в VK") }
                                                     }
                                                 }
                                             }
@@ -632,12 +635,14 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium), label = "tab")
                                     NavigationBarItem(
                                         selected = selected,
+                                        // Call, not ::select: Compose remembers a local function reference without the
+                                        // values it captured, so the tabs kept the pre-login flags until restart.
                                         onClick = {
                                             settingsOpen = false
                                             if (item == Section.DOWNLOADS) {
                                                 favoritesSelected = true
                                                 notice = null
-                                            } else item.source?.let(::select)
+                                            } else item.source?.let { select(it) }
                                         },
                                         icon = {
                                             Icon(item.icon, null, Modifier.graphicsLayer {
@@ -669,7 +674,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                         shownPlayer, localTrack?.cover, playerActions,
                         onClose = { fullPlayer(false) },
                         onCommand = { action, percent -> command(action, percent) },
-                        onToggleMode = ::toggleMode,
+                        onToggleMode = { toggleMode(it) },
                     )
                 }
 
