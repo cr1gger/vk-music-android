@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,9 +31,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import local.vkprototype.R
+import local.vkprototype.data.EqualizerSettings
 import local.vkprototype.data.OfflineLibrary
 import local.vkprototype.data.OfflineTrack
+import local.vkprototype.data.autoDownloadKey
+import local.vkprototype.data.equalizerKey
 import local.vkprototype.data.loadTrackArtwork
+import local.vkprototype.data.settingsStore
 import local.vkprototype.ui.MainActivity
 import local.vkprototype.vkweb.MusicRow
 import local.vkprototype.vkweb.MusicSource
@@ -41,6 +46,7 @@ import local.vkprototype.vkweb.VkPlayerCommand
 import local.vkprototype.vkweb.VkPlayerControls
 import local.vkprototype.vkweb.VkWebSession
 import java.io.File
+import java.io.IOException
 import kotlin.math.roundToInt
 
 internal class PlaybackProbeService : Service() {
@@ -52,7 +58,9 @@ internal class PlaybackProbeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val library by lazy { OfflineLibrary(this) }
-    val offline by lazy { OfflinePlayer(this) { favorites } }
+    val offline by lazy { OfflinePlayer(this, { favorites }) { equalizer } }
+    var equalizer by mutableStateOf(EqualizerSettings())
+        private set
     var favorites by mutableStateOf(emptyList<OfflineTrack>())
         private set
     var saving by mutableStateOf<String?>(null)
@@ -66,6 +74,9 @@ internal class PlaybackProbeService : Service() {
     private var artworkSource: Pair<String?, File?>? = null
     private var artwork: Bitmap? = null
     private var artworkJob: Job? = null
+    private var equalizerLoaded = false
+    private var autoDownload = false
+    private var autoSaved: Pair<String, String>? = null
 
     private data class Card(val title: String, val artist: String, val duration: Long?,
                             val controls: VkPlayerControls, val artwork: Bitmap?)
@@ -81,6 +92,7 @@ internal class PlaybackProbeService : Service() {
                 updateControls(owner, state, controls, offline.track?.cover)
             } else if (web != null) {
                 web.refreshMusic()
+                if (autoDownload) autoSave(web)
                 web.readControls { result ->
                     if (mediaSession === owner && session === web && !usingOffline) {
                         updateControls(owner, web.music?.player, result)
@@ -101,13 +113,57 @@ internal class PlaybackProbeService : Service() {
     override fun onCreate() {
         super.onCreate()
         work.launch { favorites = library.read() }
+        work.launch {
+            try {
+                settingsStore.data.collect { preferences ->
+                    autoDownload = preferences[autoDownloadKey] == true
+                    // Later writes come from this service, so only the stored value at start-up is read back.
+                    if (!equalizerLoaded) {
+                        equalizerLoaded = true
+                        applyEqualizer(EqualizerSettings.decode(preferences[equalizerKey]))
+                    }
+                }
+            } catch (_: IOException) {
+                // Unreadable settings keep the defaults: no auto-download and a flat equalizer.
+            }
+        }
     }
 
-    fun saveTrack(source: MusicSource, row: MusicRow) {
+    fun updateEqualizer(settings: EqualizerSettings, persist: Boolean) {
+        equalizerLoaded = true
+        applyEqualizer(settings)
+        if (persist) work.launch {
+            try {
+                settingsStore.edit { it[equalizerKey] = settings.encode() }
+            } catch (_: IOException) {
+                offlineNotice = "Не удалось сохранить настройки эквалайзера"
+            }
+        }
+    }
+
+    private fun applyEqualizer(settings: EqualizerSettings) {
+        equalizer = settings
+        offline.refreshEqualizer()
+        session?.setEqualizer(settings)
+    }
+
+    /** Saves the playing VK track once per track while the auto-download setting is on. */
+    private fun autoSave(web: VkWebSession) {
+        val music = web.music ?: return
+        val player = music.player?.takeIf { it.playing } ?: return
+        val source = music.source?.takeIf { it != MusicSource.SEARCH } ?: return
+        val track = player.title to player.artist
+        if (saving != null || track == autoSaved) return
+        val row = music.rows.firstOrNull { it.title == player.title && it.artist == player.artist } ?: return
+        autoSaved = track
+        saveTrack(source, row, quiet = true)
+    }
+
+    fun saveTrack(source: MusicSource, row: MusicRow, quiet: Boolean = false) {
         val web = session ?: return
         if (saving != null || favorites.any { it.key == row.key }) return
         saving = row.key
-        offlineNotice = null
+        if (!quiet) offlineNotice = null
         work.launch {
             try {
                 val saved = library.save(row) { audio, cover -> web.downloadTrack(source, row, audio, cover) }
@@ -115,7 +171,7 @@ internal class PlaybackProbeService : Service() {
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                offlineNotice = "Не удалось сохранить трек. Попробуйте ещё раз"
+                if (!quiet) offlineNotice = "Не удалось сохранить трек. Попробуйте ещё раз"
             } finally {
                 saving = null
             }
@@ -169,6 +225,7 @@ internal class PlaybackProbeService : Service() {
             onRendererGone = { if (!usingOffline) stopProbe() },
         ).also {
             session = it
+            it.setEqualizer(equalizer)
         }
         if (view.parent === host) return
         (view.parent as? ViewGroup)?.removeView(view)

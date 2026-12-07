@@ -20,6 +20,13 @@ android {
         buildConfigField("String", "RELEASE_REPOSITORY", "\"$releaseRepository\"")
     }
 
+    buildTypes {
+        debug {
+            // Lets a test build sit next to the signed release on the same phone.
+            applicationIdSuffix = ".debug"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -42,7 +49,6 @@ dependencies {
     implementation("com.github.Edsuns.AdblockAndroid:adblock-client:v0.9.1")
     implementation("androidx.datastore:datastore-preferences:1.2.0")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

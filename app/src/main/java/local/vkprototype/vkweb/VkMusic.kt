@@ -11,6 +11,7 @@ internal data class MusicRow(
     val artist: String,
     val duration: String,
     val saved: Boolean? = null,
+    val cover: String? = null,
 )
 
 internal data class OnlinePlayer(
@@ -47,7 +48,8 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
             val title = item.optString("title").trim()
             if (key.isBlank() || key.length > 200 || title.isBlank()) continue
             add(MusicRow(key, index, title.take(300), item.optString("artist").take(300),
-                item.optString("duration").take(20), item.opt("saved") as? Boolean))
+                item.optString("duration").take(20), item.opt("saved") as? Boolean,
+                item.optString("cover").takeIf { it.startsWith("https://") && it.length <= 2048 }))
         }
     }
     val player = json.optJSONObject("player")?.let { item ->
@@ -65,6 +67,14 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
 }
 
 internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
+
+// Field 14 of a row's data-audio JSON holds comma-separated cover URLs.
+private const val COVER_OF_AUDIO = """raw => {
+    try {
+        const track = JSON.parse(raw);
+        return typeof track[14] === 'string' ? track[14].split(',').find(value => value.startsWith('https:')) || null : null;
+    } catch (_) { return null; }
+}"""
 
 internal fun fetchCollectionScript(generation: Int, more: Boolean = false, preview: Boolean = false): String = """
     (async () => {
@@ -88,13 +98,15 @@ internal fun fetchCollectionScript(generation: Int, more: Boolean = false, previ
             const template = document.createElement('template');
             template.innerHTML = html;
             const text = (node, selector, limit) => (node.querySelector(selector)?.textContent || '').trim().slice(0, limit);
+            const coverOfAudio = $COVER_OF_AUDIO;
             const selector = more ? '.audio_item[data-id]' : '$COLLECTION_ROWS';
             const audioRows = window.vkAndroidOfflineRows ??= new Map();
             if (!more && !$preview) audioRows.clear();
             snapshot.rows = Array.from(template.content.querySelectorAll(selector)).slice(0, 1000).map(el => {
                 if (el.dataset.audio && audioRows.size < 1000) audioRows.set(el.dataset.id, el.dataset.audio);
                 return {key: el.dataset.id, title: text(el, '.ai_title', 300),
-                    artist: text(el, '.ai_artist', 300), duration: text(el, '.ai_dur', 20)};
+                    artist: text(el, '.ai_artist', 300), duration: text(el, '.ai_dur', 20),
+                    cover: coverOfAudio(el.dataset.audio)};
             });
             if (more) template.innerHTML = typeof data.data?.[0]?.[1] === 'string' ? data.data[0][1] : '';
             const href = template.content.querySelector('a.AudioSection__showMore--my')?.getAttribute('href');
@@ -145,6 +157,17 @@ internal fun musicScript(body: String): String = """
 
 internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     if (!window.vkAndroidMusic) return false;
+    // VK's audio element is not in the DOM; remember it on play() so progress is known while VK's player is collapsed.
+    if (!window.vkAndroidMediaHook) {
+        window.vkAndroidMediaHook = true;
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+            window.vkAndroidMedia = this;
+            return play.apply(this, arguments);
+        };
+    }
+    const media = window.vkAndroidMedia;
+    const mediaDuration = media && Number.isFinite(media.duration) && media.duration > 0 ? media.duration : null;
     const bar = expanded('progressBar');
     const slider = bar?.matches('[role=slider]') ? bar : bar?.querySelector('[role=slider]');
     const fraction = (el) => {
@@ -173,14 +196,29 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     let activeTrack;
     try { if (matchingRows.length === 1) activeTrack = JSON.parse(matchingRows[0].dataset.audio); } catch (_) {}
     const knownDuration = playedSeconds !== null && remainingSeconds !== null ? playedSeconds + remainingSeconds :
-        Number(activeTrack?.[5]);
+        Number(activeTrack?.[5]) || mediaDuration;
     const durationMs = knownDuration > 0 ? Math.round(knownDuration * 1000) : null;
     const cover = expanded('photoImage')?.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)$/)?.[1] ||
         (typeof activeTrack?.[14] === 'string' ? activeTrack[14].split(',').find(value => value.startsWith('https:')) : null);
     const loaded = expanded('progressLoaded')?.style.width || '';
+    const coverOfAudio = $COVER_OF_AUDIO;
+    const covers = window.vkAndroidCovers ??= new WeakMap();
+    const coverOf = el => {
+        if (covers.has(el)) return covers.get(el);
+        if (el.dataset.audio) {
+            const url = coverOfAudio(el.dataset.audio);
+            covers.set(el, url);
+            return url;
+        }
+        const image = el.querySelector('img');
+        const url = image?.currentSrc || image?.src || '';
+        if (!url.startsWith('https:')) return null;
+        covers.set(el, url);
+        return url;
+    };
     const rows = nodes.slice(0, 1000).map((el, i) =>
         source === 'COLLECTION' && el.classList.contains('ai_deleted') ? null : ({
-        key: identify(el, i), title: titleOf(el), artist: artistOf(el),
+        key: identify(el, i), title: titleOf(el), artist: artistOf(el), cover: coverOf(el),
         duration: clean(el.querySelector('.ai_dur')).slice(0, 20),
         saved: source === 'CHART' ? el.classList.contains('ai_added') :
             source === 'SEARCH' ? searchMembership.get(el) : undefined
@@ -189,8 +227,10 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
         version: 1, generation: $generation, source, query: query.slice(0, 160), rows,
         player: title ? {
             title, artist,
-            position: fraction(slider), buffered: loaded.endsWith('%') ? Number.parseFloat(loaded) / 100 : null,
-            elapsed, remaining, durationMs, positionMs: playedSeconds === null ? null : playedSeconds * 1000,
+            position: fraction(slider) ?? (mediaDuration ? Math.min(1, media.currentTime / mediaDuration) : null),
+            buffered: loaded.endsWith('%') ? Number.parseFloat(loaded) / 100 : null,
+            elapsed, remaining, durationMs, positionMs: playedSeconds !== null ? playedSeconds * 1000 :
+                mediaDuration ? Math.round(Math.min(media.currentTime, mediaDuration) * 1000) : null,
             canSeek: enabled(bar) && !bar.classList.contains('AudioPlayerBottomExpanded__progressBar--disabled'),
             playing: enabled(expanded('pause') || collapsed('pause')),
             expanded: !!expanded('handle'), cover, shuffle: mode(expanded('shuffle')), repeat: mode(expanded('repeat'))

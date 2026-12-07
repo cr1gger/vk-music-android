@@ -52,4 +52,13 @@ class VkMusicTest {
         assertEquals("-2:34", player.remaining)
     }
 
+    @Test fun keepsOnlyHttpsRowCovers() {
+        val parsed = parseMusicSnapshot(JSONObject("""
+            {"rows":[{"key":"1","title":"A","cover":"https://sun9-1.userapi.com/c.jpg"},
+              {"key":"2","title":"B","cover":"http://sun9-1.userapi.com/c.jpg"},
+              {"key":"3","title":"C","cover":null},{"key":"4","title":"D"}]}
+        """))
+        assertEquals(listOf("https://sun9-1.userapi.com/c.jpg", null, null, null), parsed.rows.map { it.cover })
+    }
+
 }
