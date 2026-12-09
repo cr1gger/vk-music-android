@@ -68,6 +68,15 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
 
 internal const val CHART_PATH = "/music/playlist/-147845620_2735_c3c868612654f6a991"
 internal const val MODERN_TRACK_BUTTON = "[data-testid=audiorow-tappable]"
+internal val MODERN_TRACK_COMPONENTS = """
+    function* modernTrackComponents(el) {
+        const name = Object.keys(el).find(key => key.startsWith('__reactFiber'));
+        for (let fiber = el[name], depth = 0; fiber && depth < 18; fiber = fiber.return, depth++) {
+            yield fiber;
+        }
+    }
+""".trimIndent()
+
 internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
 
 // Field 14 of a row's data-audio JSON holds comma-separated cover URLs.
@@ -151,12 +160,12 @@ internal fun musicScript(body: String): String = """
             source === 'CHART' ? chartRows : source === 'COLLECTION' ?
             select('$COLLECTION_ROWS') :
             source === 'SEARCH' ? select(searchSelector) : [];
+        $MODERN_TRACK_COMPONENTS
         const trackIds = window.vkAndroidTrackIds ??= new WeakMap();
         const modernTrackId = el => {
             if (trackIds.has(el)) return trackIds.get(el);
             // Modern VK rows omit data-id; the track component has the same owner_track key.
-            const fiberName = Object.keys(el).find(name => name.startsWith('__reactFiber'));
-            for (let fiber = el[fiberName], depth = 0; fiber && depth < 18; fiber = fiber.return, depth++) {
+            for (const fiber of modernTrackComponents(el)) {
                 if (/^-?\d+_\d+$/.test(fiber.key)) {
                     trackIds.set(el, fiber.key);
                     return fiber.key;

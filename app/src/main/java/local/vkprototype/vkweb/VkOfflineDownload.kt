@@ -18,21 +18,43 @@ internal fun offlineSourceScript(row: MusicRow) = """
         const key = ${JSONObject.quote(row.key)};
         const params = new URLSearchParams(location.search);
         const route = location.pathname;
-        if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) ||
-            (route !== '/.well-known/vkprototype-collection' && !/^\/audio(?:s-?\d+)?\/?${'$'}/.test(route)) || params.has('q')) return false;
-        const elements = route === '/.well-known/vkprototype-collection' ? [] :
+        const audioRoute = /^\/audio(?:s-?\d+)?\/?${'$'}/.test(route);
+        const collectionData = route === '/.well-known/vkprototype-collection';
+        if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) || params.has('q') ||
+            (!collectionData && !audioRoute && route !== '$CHART_PATH')) return false;
+        const elements = collectionData ? [] :
             document.querySelectorAll('.AudioPlaylistRoot > .audio_item[data-id]');
         const item = Array.from(elements).find(el => el.dataset.id === key);
         const raw = item?.dataset.audio ?? window.vkAndroidOfflineRows?.get(key);
-        if (!raw) return false;
+        $MODERN_TRACK_COMPONENTS
+        const modernAudio = () => {
+            if (route === '$CHART_PATH') {
+                const playlist = document.querySelector('[data-testid=MusicPlaylistPage]');
+                if (playlist?.dataset.id !== '$CHART_PATH'.split('/').at(-1)) return null;
+            } else if (!audioRoute || params.get('section') !== 'my_audios') {
+                return null;
+            }
+            for (const button of document.querySelectorAll('$MODERN_TRACK_BUTTON')) {
+                for (const component of modernTrackComponents(button.parentElement)) {
+                    const model = component.memoizedProps?.track;
+                    if (model?.key !== key) continue;
+                    const audio = model.entity?.apiAudio;
+                    if (audio && String(audio.owner_id) + '_' + String(audio.id) === key) return audio;
+                }
+            }
+            return null;
+        };
+        const modern = raw ? null : modernAudio();
+        if (!raw && !modern) return false;
         const handle = {state: 'pending'};
         window.vkAndroidOfflineSource = handle;
         const allowed = u => u.protocol === 'https:' && !u.username && !u.password && !u.port &&
             /(?:^|\.)(vkuser\.net|okcdn\.ru)${'$'}/i.test(u.hostname);
         (async () => {
-            const track = JSON.parse(raw);
-            if (key !== String(track[1]) + '_' + String(track[0])) throw new Error();
-            const streams = JSON.parse(track[12]).audio_streams;
+            const track = raw ? JSON.parse(raw) : null;
+            if (track && key !== String(track[1]) + '_' + String(track[0])) throw new Error();
+            const expectedDuration = Number(track ? track[5] : modern.duration);
+            const streams = track ? JSON.parse(track[12]).audio_streams : modern.audio_streams;
             const url = new URL(streams.find(stream => stream.type === 'dash').url);
             if (!allowed(url)) throw new Error();
             const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(6000)});
@@ -43,7 +65,7 @@ internal fun offlineSourceScript(row: MusicRow) = """
                 xml.getElementsByTagNameNS('*', 'Period').length !== 1 ||
                 xml.getElementsByTagNameNS('*', 'ContentProtection').length) throw new Error();
             const duration = Number(/^PT(\d+(?:\.\d+)?)S${'$'}/.exec(root.getAttribute('mediaPresentationDuration') || '')?.[1]);
-            if (!(duration > 0) || Math.abs(duration - Number(track[5])) > 2) throw new Error();
+            if (!(duration > 0) || !(expectedDuration > 0) || Math.abs(duration - expectedDuration) > 2) throw new Error();
             const reps = Array.from(xml.getElementsByTagNameNS('*', 'Representation'))
                 .filter(rep => rep.getAttribute('mimeType') === 'audio/mp4' &&
                     rep.getAttribute('codecs') === 'mp4a.40.2' && rep.getElementsByTagNameNS('*', 'SegmentBase').length)
@@ -51,7 +73,8 @@ internal fun offlineSourceScript(row: MusicRow) = """
             const base = reps[0]?.getElementsByTagNameNS('*', 'BaseURL')[0]?.textContent?.trim();
             const audio = base ? new URL(base, response.url) : null;
             if (!audio || !allowed(audio) || audio.searchParams.has('bytes')) throw new Error();
-            const cover = typeof track[14] === 'string' ? track[14].split(',').find(value => value.startsWith('https:')) : '';
+            const cover = typeof track?.[14] === 'string' ? track[14].split(',').find(value => value.startsWith('https:')) :
+                ${JSONObject.quote(row.cover.orEmpty())};
             Object.assign(handle, {state: 'ready', audio: audio.href, cover: cover || '', duration: Math.round(duration * 1000)});
         })().catch(() => { handle.state = 'failed'; });
         return true;
