@@ -22,7 +22,7 @@ internal enum class VkPlayerCommand {
             switch ('$name') {
                 case 'PLAY_FIRST': {
                     if ($canExpand && click(expanded('handle')) === 'sent') return 'layoutChanged';
-                    const button = document.querySelector('.audio_item[data-id] button.ai_play');
+                    const button = document.querySelector('.audio_item[data-id] button.ai_play,$MODERN_TRACK_BUTTON');
                     if (!button) return 'unavailable';
                     button.scrollIntoView({block: 'center', behavior: 'instant'});
                     return tapPoint(button, 0.5);
@@ -39,6 +39,12 @@ internal enum class VkPlayerCommand {
                 case 'NEXT':
                     return click(expanded('next') || collapsed('next'));
                 case 'SEEK': {
+                    if (modernMini) {
+                        const media = window.vkAndroidMedia;
+                        if (!Number.isFinite(media?.duration) || !media.seekable.length) return 'unavailable';
+                        media.currentTime = media.duration * ($percent / 100);
+                        return 'sent';
+                    }
                     const bar = expanded('progressBar');
                     if (!bar) {
                         if ($canExpand && click(collapsed('info')) === 'sent') return 'layoutChanged';
@@ -68,16 +74,37 @@ internal val readPlayerControls = playerScript("""
 private fun playerScript(body: String): String = """
     (() => {
         if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) ||
-            !/^\/audio(?:s-?\d+)?\/?$/.test(location.pathname)) return 'unavailable';
+            (location.pathname !== '$CHART_PATH' && !/^\/audio(?:s-?\d+)?\/?$/.test(location.pathname))) return 'unavailable';
         const visible = (selector) => [...document.querySelectorAll(selector)].find(el => {
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.height > 0 &&
                 el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
         });
-        const expanded = (part) => visible('.AudioPlayerBottom--expanded .AudioPlayerBottomExpanded__' + part);
-        const collapsed = (part) => visible('.AudioPlayerBottom--collapsed .AudioPlayerBottomCollapsed__' + part);
+        $MODERN_PLAYER_SELECTORS
+        const expanded = part => visible('.AudioPlayerBottom--expanded .AudioPlayerBottomExpanded__' + part) ||
+            modernExpanded(part);
+        const collapsed = part => visible('.AudioPlayerBottom--collapsed .AudioPlayerBottomCollapsed__' + part) ||
+            modernCollapsed(part);
         const control = (part) => expanded(part) || collapsed(part);
         const enabled = (el) => !!el && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
         $body
     })()
+""".trimIndent()
+
+internal val MODERN_PLAYER_SELECTORS = """
+    const modernMini = document.querySelector('[class*="AudioPlayerBottomView__background"]');
+    const modernDialog = [...document.querySelectorAll('[role=dialog]')].find(dialog =>
+        dialog.querySelector('svg.vkuiIcon--skip_back_36'));
+    const modernButton = (root, icon) => icon ?
+        root?.querySelector('svg.vkuiIcon--' + icon)?.closest('button') : null;
+    const modernExpanded = part => modernButton(modernDialog, {
+        handle: 'chevron_down_24', play: 'play_48', pause: 'pause_48', prev: 'skip_back_36',
+        next: 'skip_forward_36', shuffle: 'shuffle_outline_24', repeat: 'repeat_outline_24'
+    }[part]);
+    const modernCollapsed = part => {
+        if (part === 'info') return modernMini?.querySelector('[class*="AudioPlayerBottomView__action"]');
+        if (part === 'title') return modernMini?.querySelector('.vkuiFootnote__host.vkuiTypography__alignCenter');
+        if (part === 'performer') return modernMini?.querySelector('.vkuiCaption__level2.vkuiTypography__alignCenter');
+        return modernButton(modernMini, {play: 'play_24', pause: 'pause_24', next: 'skip_forward_24'}[part]);
+    };
 """.trimIndent()

@@ -61,7 +61,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import local.vkprototype.BuildConfig
 import local.vkprototype.data.AvailableRelease
-import local.vkprototype.data.EqualizerSettings
 import local.vkprototype.data.OfflineTrack
 import local.vkprototype.data.autoDownloadKey
 import local.vkprototype.data.downloadReleaseApk
@@ -117,7 +116,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val showLogin = loginInProgress && session?.loginPageVisible == true && !settingsOpen && !favoritesSelected
     var showPlayer by rememberSaveable { mutableStateOf(false) }
-    var equalizerOpen by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
@@ -363,7 +361,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                 }
             else -> PlayerAction(AppIcons.Download, "Скачать", enabled = false) {}
         },
-        PlayerAction(AppIcons.Tune, "Эквалайзер", active = owner?.equalizer?.enabled == true) { equalizerOpen = true },
     )
 
     val message = notice ?: owner?.offlineNotice ?: offline?.error
@@ -463,8 +460,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                             SettingsScreen(
                                                 theme = theme,
                                                 onTheme = { savePreference(themeKey, it) },
-                                                equalizer = owner?.equalizer ?: EqualizerSettings(),
-                                                onEqualizer = { equalizerOpen = true },
                                                 downloads = downloads,
                                                 onDownloads = {
                                                     settingsOpen = false
@@ -689,9 +684,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                 )
             }
 
-            if (equalizerOpen && owner != null) {
-                EqualizerSheet(owner.equalizer, owner::updateEqualizer) { equalizerOpen = false }
-            }
             pendingRemoval?.let { track ->
                 AlertDialog(
                     onDismissRequest = { pendingRemoval = null },

@@ -20,7 +20,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import local.vkprototype.BuildConfig
-import local.vkprototype.data.EqualizerSettings
 
 internal val THEMES = listOf("Системная", "Светлая", "Тёмная")
 
@@ -43,8 +42,6 @@ internal fun downloadsSummary(context: Context, count: Int, bytes: Long?): Strin
 internal fun SettingsScreen(
     theme: String,
     onTheme: (String) -> Unit,
-    equalizer: EqualizerSettings,
-    onEqualizer: () -> Unit,
     downloads: String,
     onDownloads: () -> Unit,
     autoDownload: Boolean,
@@ -67,10 +64,6 @@ internal fun SettingsScreen(
                 ) { Text(option, maxLines = 1) }
             }
         }
-
-        SettingsSection("Воспроизведение")
-        SettingRow(AppIcons.Tune, "Эквалайзер", if (equalizer.enabled) equalizer.preset ?: "Своя настройка" else "Выключен",
-            Modifier.clickable(role = Role.Button, onClick = onEqualizer))
 
         SettingsSection("Загрузки")
         SettingRow(AppIcons.Download, "Загруженные треки", downloads, Modifier.clickable(role = Role.Button, onClick = onDownloads))

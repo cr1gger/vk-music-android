@@ -25,7 +25,6 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import local.vkprototype.R
-import local.vkprototype.data.EqualizerSettings
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -92,8 +91,6 @@ internal class VkWebSession(
     }
     private var playbackRequested = false
     private var documentGeneration = 0
-    private var equalizer = EqualizerSettings()
-    private var appliedEqualizer: Pair<Int, EqualizerSettings>? = null
     private var browser by mutableStateOf<WebView?>(try {
         WebView(context)
     } catch (_: RuntimeException) {
@@ -280,7 +277,7 @@ internal class VkWebSession(
     }
 
     fun openMusic(): Boolean = open("https://vk.ru/audio")
-    fun openChart(): Boolean = open("https://vk.ru/music/playlist/-147845620_2735_c3c868612654f6a991")
+    fun openChart(): Boolean = open("https://m.vk.ru$CHART_PATH")
 
     fun openSignOut(): Boolean {
         if (loginInProgress || loginRequired || !open(homeUrl)) return false
@@ -323,28 +320,12 @@ internal class VkWebSession(
         }
         if (!bridgeAvailable) return
         if (!musicRoute) return
-        applyEqualizer()
         val snapshot = music
         if (!trackActionPending && snapshot?.source == MusicSource.SEARCH &&
             SystemClock.uptimeMillis() >= searchProbeResumeAt) {
             view.evaluateJavascript(searchMembershipScript(snapshot.query, searchMembershipLimit), null)
         }
         view.evaluateJavascript(musicSnapshotScript(documentGeneration), null)
-    }
-
-    fun setEqualizer(settings: EqualizerSettings) {
-        equalizer = settings
-        applyEqualizer()
-    }
-
-    private fun applyEqualizer() {
-        val view = browser ?: return
-        // Without the mute API pages need a user gesture to start audio, so a Web Audio graph would stay suspended and silent.
-        if (!canMute || !musicRoute || !equalizer.enabled && appliedEqualizer?.first != documentGeneration) return
-        val applied = documentGeneration to equalizer
-        if (appliedEqualizer == applied) return
-        appliedEqualizer = applied
-        view.evaluateJavascript(equalizerScript(equalizer), null)
     }
 
     fun inspectSearchRows(count: Int) {
@@ -519,9 +500,7 @@ internal class VkWebSession(
         val view = browser ?: return onResult(false)
         if (expected == MusicSource.COLLECTION && (view.url == collectionDataUrl || collectionPlayback != null)) {
             withCollectionPage(row) { ready ->
-                val playable = if (ready) music?.rows?.firstOrNull {
-                    it.key == row.key && it.title == row.title && it.artist == row.artist
-                } else null
+                val playable = if (ready) music?.rows?.firstOrNull { it.key == row.key } else null
                 if (playable != null) playRow(expected, query, playable, allowCollapse, onResult = onResult)
                 else onResult(false)
             }
@@ -531,12 +510,14 @@ internal class VkWebSession(
         evaluateMusic("""
             if (source !== "${expected.name}" || query !== ${JSONObject.quote(query)}) return false;
             if (source === 'SEARCH' && window.vkAndroidSearchProbe) return 'probing';
-            const el = nodes[${row.index}];
+            const el = modernList ? nodes.find(node => identify(node) === ${JSONObject.quote(row.key)}) :
+                nodes[${row.index}];
             if (!el || identify(el, ${row.index}) !== ${JSONObject.quote(row.key)} ||
                 titleOf(el) !== ${JSONObject.quote(row.title)} || artistOf(el) !== ${JSONObject.quote(row.artist)}) return false;
             const handle = expanded('handle');
             if ($allowCollapse && handle && click(handle)) return 'collapsed';
-            const button = source === 'SEARCH' ? el.querySelector('.vkuiImage__host') : el.querySelector('button.ai_play');
+            const button = el.querySelector(modernList ? '$MODERN_TRACK_BUTTON' :
+                source === 'SEARCH' ? '.vkuiImage__host' : 'button.ai_play');
             if (!button || button.disabled) return false;
             button.scrollIntoView({block:'center', behavior:'instant'});
             const r = button.getBoundingClientRect();
@@ -586,7 +567,7 @@ internal class VkWebSession(
 
     private fun withCollectionPage(row: MusicRow, action: (Boolean) -> Unit) {
         val view = browser ?: return action(false)
-        if (collectionPlayback == null) open(collectionUrl, keepCollection = true)
+        if (collectionPlayback == null && !open(collectionUrl, keepCollection = true)) return action(false)
         val request = CollectionPlayback(row, action)
         collectionPlayback = request
         view.postDelayed({ if (collectionPlayback === request) finishCollectionPage(false) }, 15_000)
@@ -749,12 +730,12 @@ internal class VkWebSession(
         isVkOrigin(uri) && (uri.host == "id.vk.ru" || uri.host == "id.vk.com")
 
     private fun isMobileMusic(uri: Uri): Boolean = isMobileOrigin(uri) &&
-        uri.path?.matches(musicPath) == true
+        (uri.path == CHART_PATH || uri.path?.matches(musicPath) == true)
 
     private companion object {
         const val loginTimeoutMs = 20_000L
         const val homeUrl = "https://vk.ru/"
-        const val collectionUrl = "https://m.vk.ru/audio?section=my"
+        const val collectionUrl = "https://m.vk.ru/audio?section=my_audios"
         const val collectionDataUrl = "https://m.vk.ru/.well-known/vkprototype-collection"
         val vkHosts = setOf("vk.ru", "vk.com", "m.vk.ru", "m.vk.com", "id.vk.ru", "id.vk.com", "login.vk.ru")
         val mobileOrigins = setOf("https://m.vk.ru", "https://m.vk.com")

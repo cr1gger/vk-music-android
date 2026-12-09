@@ -66,6 +66,8 @@ internal fun parseMusicSnapshot(json: JSONObject): MusicSnapshot {
     return MusicSnapshot(source, json.optString("query").take(160), rows, player)
 }
 
+internal const val CHART_PATH = "/music/playlist/-147845620_2735_c3c868612654f6a991"
+internal const val MODERN_TRACK_BUTTON = "[data-testid=audiorow-tappable]"
 internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
 
 // Field 14 of a row's data-audio JSON holds comma-separated cover URLs.
@@ -128,7 +130,7 @@ internal fun fetchCollectionScript(generation: Int, more: Boolean = false, previ
 internal fun musicScript(body: String): String = """
     (() => {
         if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) ||
-            !/^\/audio(?:s-?\d+)?\/?$/.test(location.pathname)) return false;
+            (location.pathname !== '$CHART_PATH' && !/^\/audio(?:s-?\d+)?\/?$/.test(location.pathname))) return false;
         const params = new URLSearchParams(location.search);
         const query = params.get('q') || '';
         const select = (s) => [...document.querySelectorAll(s)];
@@ -138,17 +140,40 @@ internal fun musicScript(body: String): String = """
         const chart = select('h1,h2,h3,[role=heading],.AudioPlaylistHeader__title')
             .some(el => clean(el) === 'Россия: Топ-100');
         const searchSelector = '[class*="MusicAudios__musicCell"]';
+        const modernChart = location.pathname === '$CHART_PATH' &&
+            document.querySelector('[data-testid=MusicPlaylistPage]')?.dataset.id === '$CHART_PATH'.split('/').at(-1);
+        const modernCollection = params.get('section') === 'my_audios';
+        const modernList = modernChart || modernCollection;
         const chartRows = select('.AudioPlaylistRoot > .audio_item[data-id]');
-        const source = chart && chartRows.length > 0 ? 'CHART' : query ? 'SEARCH' :
-            params.get('section') === 'my' ? 'COLLECTION' : null;
-        const nodes = source === 'CHART' ? chartRows : source === 'COLLECTION' ?
+        const source = modernChart || chart && chartRows.length > 0 ? 'CHART' : query ? 'SEARCH' :
+            modernCollection || params.get('section') === 'my' ? 'COLLECTION' : null;
+        const nodes = modernList ? select('$MODERN_TRACK_BUTTON').map(button => button.parentElement) :
+            source === 'CHART' ? chartRows : source === 'COLLECTION' ?
             select('$COLLECTION_ROWS') :
             source === 'SEARCH' ? select(searchSelector) : [];
-        const identify = (el, i) => el.dataset.id || 'result-' + i;
-        const titleOf = (el) => clean(el.querySelector('.ai_title,[class~="vkit-doavFO"]'));
-        const artistOf = (el) => clean(el.querySelector('.ai_artist,[class~="vkit-y0S8YC"]'));
-        const expanded = (part) => select('.AudioPlayerBottom--expanded .AudioPlayerBottomExpanded__' + part).find(shown);
-        const collapsed = (part) => select('.AudioPlayerBottom--collapsed .AudioPlayerBottomCollapsed__' + part).find(shown);
+        const trackIds = window.vkAndroidTrackIds ??= new WeakMap();
+        const modernTrackId = el => {
+            if (trackIds.has(el)) return trackIds.get(el);
+            // Modern VK rows omit data-id; the track component has the same owner_track key.
+            const fiberName = Object.keys(el).find(name => name.startsWith('__reactFiber'));
+            for (let fiber = el[fiberName], depth = 0; fiber && depth < 18; fiber = fiber.return, depth++) {
+                if (/^-?\d+_\d+$/.test(fiber.key)) {
+                    trackIds.set(el, fiber.key);
+                    return fiber.key;
+                }
+            }
+            return '';
+        };
+        const identify = (el, i) => el.dataset.id || (modernList ? modernTrackId(el) : 'result-' + i);
+        const titleOf = el => clean(el.querySelector(modernList ?
+            '[data-testid=MusicTrackCell_Info] [class*="vkuiHeadline__"]' : '.ai_title,[class~="vkit-doavFO"]'));
+        const artistOf = el => clean(el.querySelector(modernList ?
+            '[data-testid=MusicTrackCell_Info] .vkuiFootnote__host' : '.ai_artist,[class~="vkit-y0S8YC"]'));
+        $MODERN_PLAYER_SELECTORS
+        const expanded = part => select('.AudioPlayerBottom--expanded .AudioPlayerBottomExpanded__' + part).find(shown) ||
+            modernExpanded(part);
+        const collapsed = part => select('.AudioPlayerBottom--collapsed .AudioPlayerBottomCollapsed__' + part).find(shown) ||
+            modernCollapsed(part);
         const click = (el) => { if (!enabled(el)) return false; el.click(); return true; };
         const searchMembership = window.vkAndroidSearchMembership ??= new WeakMap();
         $body
@@ -183,6 +208,10 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     };
     const title = clean(expanded('title') || collapsed('title'));
     const artist = clean(expanded('performer') || collapsed('performer'));
+    const formatTime = seconds => {
+        const whole = Math.max(0, Math.floor(seconds));
+        return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+    };
     const elapsed = clean(expanded('progressTimeListened'));
     const remaining = clean(expanded('progressTimeRemained'));
     const toSeconds = value => {
@@ -219,8 +248,8 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     const rows = nodes.slice(0, 1000).map((el, i) =>
         source === 'COLLECTION' && el.classList.contains('ai_deleted') ? null : ({
         key: identify(el, i), title: titleOf(el), artist: artistOf(el), cover: coverOf(el),
-        duration: clean(el.querySelector('.ai_dur')).slice(0, 20),
-        saved: source === 'CHART' ? el.classList.contains('ai_added') :
+        duration: clean(el.querySelector('.ai_dur,[data-testid=MusicTrackCell_Duration]')).slice(0, 20),
+        saved: source === 'CHART' && !modernList ? el.classList.contains('ai_added') :
             source === 'SEARCH' ? searchMembership.get(el) : undefined
     }));
     window.vkAndroidMusic.postMessage(JSON.stringify({
@@ -229,9 +258,12 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
             title, artist,
             position: fraction(slider) ?? (mediaDuration ? Math.min(1, media.currentTime / mediaDuration) : null),
             buffered: loaded.endsWith('%') ? Number.parseFloat(loaded) / 100 : null,
-            elapsed, remaining, durationMs, positionMs: playedSeconds !== null ? playedSeconds * 1000 :
+            elapsed: elapsed || (modernMini && mediaDuration ? formatTime(media.currentTime) : ''),
+            remaining: remaining || (modernMini && mediaDuration ? '-' + formatTime(mediaDuration - media.currentTime) : ''),
+            durationMs, positionMs: playedSeconds !== null ? playedSeconds * 1000 :
                 mediaDuration ? Math.round(Math.min(media.currentTime, mediaDuration) * 1000) : null,
-            canSeek: enabled(bar) && !bar.classList.contains('AudioPlayerBottomExpanded__progressBar--disabled'),
+            canSeek: modernMini ? !!mediaDuration && media.seekable.length > 0 :
+                enabled(bar) && !bar.classList.contains('AudioPlayerBottomExpanded__progressBar--disabled'),
             playing: enabled(expanded('pause') || collapsed('pause')),
             expanded: !!expanded('handle'), cover, shuffle: mode(expanded('shuffle')), repeat: mode(expanded('repeat'))
         } : null
