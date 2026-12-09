@@ -70,7 +70,6 @@ internal class VkWebSession(
     private val adBlock = VkAdBlock(context.applicationContext)
     @Volatile private var filterDocument: String? = null
     private var collectionPlayback: CollectionPlayback? = null
-    private var collectionRequested = false
     private var collectionNeedsReload = false
     private var collectionPreview: MusicSnapshot? = null
     private var searchMembershipLimit = 25
@@ -291,18 +290,14 @@ internal class VkWebSession(
         return true
     }
 
-    fun openCollection() {
-        if (music?.source == MusicSource.COLLECTION) return
-        if (collectionNeedsReload || !musicRoute || music?.source == MusicSource.CHART) {
-            val preview = collectionPreview
-            val url = if (bridgeAvailable) collectionDataUrl else collectionUrl
-            if (open(url)) {
-                collectionNeedsReload = false
-                music = preview
-            }
-        } else {
-            collectionRequested = true
-            refreshMusic()
+    fun openCollection(reload: Boolean = false) {
+        if (!reload && !collectionNeedsReload && music?.source == MusicSource.COLLECTION) return
+        val preview = collectionPreview.takeUnless { reload }
+        val url = if (bridgeAvailable) collectionDataUrl else collectionUrl
+        if (open(url)) {
+            collectionNeedsReload = false
+            if (reload) collectionPreview = null
+            music = preview
         }
     }
 
@@ -327,14 +322,6 @@ internal class VkWebSession(
             return
         }
         if (!bridgeAvailable) return
-        if (collectionRequested && music?.source == MusicSource.COLLECTION) collectionRequested = false
-        if (collectionRequested) {
-            evaluateMusic("""
-                if (params.get('section') === 'my' && !query) return true;
-                const link = select('a.SliderTabs__tab').find(el => clean(el) === 'Моя музыка');
-                return click(link);
-            """) {}
-        }
         if (!musicRoute) return
         applyEqualizer()
         val snapshot = music
@@ -736,7 +723,6 @@ internal class VkWebSession(
         documentGeneration++
         if (!keepCollection) music = null
         musicRoute = false
-        collectionRequested = false
         view.loadUrl(url)
         return true
     }

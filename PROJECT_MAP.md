@@ -23,7 +23,7 @@
 | [Settings.kt](app/src/main/java/local/vkprototype/ui/Settings.kt), [Equalizer.kt](app/src/main/java/local/vkprototype/ui/Equalizer.kt) | Экран настроек и шторка эквалайзера |
 | [data/Settings.kt](app/src/main/java/local/vkprototype/data/Settings.kt), [EqualizerSettings.kt](app/src/main/java/local/vkprototype/data/EqualizerSettings.kt) | Общее хранилище DataStore для экрана и сервиса, ключи настроек, полосы и пресеты эквалайзера |
 | [ic_launcher.xml](app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml), [app/src/debug](app/src/debug) | Адаптивный значок приложения. Отладочная сборка ставится рядом с релизом как «Мой VK (тест)» |
-| [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | WebView, видимый только при входе, прямая загрузка коллекции, штатный выход VK в фоне, команды плеера и обработка ошибок |
+| [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | WebView, видимый только при входе, прямая загрузка коллекции и принудительная перезагрузка при повторе, штатный выход VK в фоне, команды плеера и обработка ошибок |
 | [VkAdBlock.kt](app/src/main/java/local/vkprototype/vkweb/VkAdBlock.kt), [правила](app/src/main/assets/vk-adblock.txt) | Фильтр запросов музыкального WebView на базе adblock-client и AdGuard Russian filter |
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt), [VkEqualizer.kt](app/src/main/java/local/vkprototype/vkweb/VkEqualizer.kt) | Скрипт снимка музыкального раздела VK с обложками строк и прогрессом аудиоэлемента, разбор пакета нативным клиентом. Эквалайзер онлайн-треков через Web Audio |
