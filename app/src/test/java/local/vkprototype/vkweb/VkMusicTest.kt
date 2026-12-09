@@ -5,6 +5,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VkMusicTest {
+    @Test fun ordersChartRowsBySuffixedIdsWhenApiResultsAreOutOfOrder() {
+        val first = MusicRow("7_11", 0, "First", "Artist", "1:00")
+        val second = MusicRow("8_22", 1, "Second", "Artist", "2:00")
+
+        val ordered = orderVkChartRows(
+            listOf("8_22_AccessKey9", "7_11_xYz123", "9_33_missing"),
+            mapOf(first.key to first, second.key to second),
+        )
+
+        assertEquals(listOf("8_22", "7_11"), ordered.map { it.key })
+        assertEquals(listOf(0, 1), ordered.map { it.index })
+    }
+
+    @Test fun parsesCatalogSectionOrderAndDeduplicatesAudioIds() {
+        val response = JSONObject("""
+            {"catalog":{"sections":[{"id":"other","blocks":[{"audios_ids":["1_1"]}]},
+              {"id":"chosen","blocks":[{"audios_ids":["2_2","1_1","2_2"]},{"audios_ids":["3_3"]}]}],
+              "default_section":"chosen"},
+              "audios":[{"owner_id":1,"id":1,"title":"One","artist":"A","duration":61,"like":true},
+                {"owner_id":2,"id":2,"title":"Two","artist":"B","duration":3600,"like":false},
+                {"owner_id":3,"id":3,"title":"Three","artist":"C","duration":0,"like":true}]}
+        """.trimIndent())
+        val rows = parseVkSearchRows(response)
+
+        assertEquals(listOf("2_2", "1_1", "3_3"), rows.map { it.key })
+        assertEquals(listOf(0, 1, 2), rows.map { it.index })
+        assertEquals(listOf("60:00", "1:01", "0:00"), rows.map { it.duration })
+        assertEquals(listOf(false, true, true), rows.map { it.saved })
+    }
+
     @Test fun preservesOrderDuplicatesAndOriginalIndexes() {
         val parsed = parseMusicSnapshot(JSONObject("""
             {"rows":[{"key":"7","title":"First"},{"key":"7","title":"Duplicate"},{"key":"9","title":"Third"}]}

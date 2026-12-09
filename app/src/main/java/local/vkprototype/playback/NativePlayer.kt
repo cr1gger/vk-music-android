@@ -17,7 +17,10 @@ import local.vkprototype.vkweb.VkPlayerCommand
 import java.io.IOException
 import java.util.Locale
 
-internal class OfflinePlayer(private val context: Context, private val queue: () -> List<OfflineTrack>) {
+internal class NativePlayer(
+    private val context: Context,
+    private val move: (delta: Int, wrap: Boolean, shuffle: Boolean) -> Boolean,
+) {
     private val handler = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -28,6 +31,9 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
         }.build()
     private var engine: MediaPlayer? = null
     private var ready = false
+    private var temporary = false
+    private var wantPlayback = false
+    private var coverUrl: String? = null
     private var hasFocus = false
     private var shuffle = false
     private var repeat = false
@@ -45,9 +51,18 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
         }
     }
 
-    fun play(item: OfflineTrack) {
+    fun play(
+        item: OfflineTrack,
+        temporary: Boolean = false,
+        coverUrl: String? = null,
+        start: Boolean = true,
+        expectedDuration: Long? = null,
+    ) {
         releaseEngine()
         error = null
+        this.temporary = temporary
+        this.coverUrl = coverUrl
+        wantPlayback = start
         track = item
         refresh()
         val player = MediaPlayer()
@@ -57,15 +72,19 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
             player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
             player.setOnPreparedListener {
                 if (engine === it) {
+                    if (expectedDuration != null && kotlin.math.abs(it.duration - expectedDuration) > 2_000) {
+                        fail()
+                        return@setOnPreparedListener
+                    }
                     ready = true
                     it.isLooping = repeat
-                    resume()
+                    if (wantPlayback) resume()
                     refresh()
                 }
             }
             player.setOnSeekCompleteListener { if (engine === it) refresh() }
             player.setOnCompletionListener {
-                if (engine === it && !move(1, wrap = false)) {
+                if (engine === it && !move(1, false, shuffle)) {
                     pause()
                     refresh()
                 }
@@ -85,11 +104,11 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
 
     fun command(command: VkPlayerCommand, percent: Int) {
         when (command) {
-            VkPlayerCommand.PLAY, VkPlayerCommand.PLAY_FIRST -> if (engine == null) track?.let(::play) else resume()
+            VkPlayerCommand.PLAY, VkPlayerCommand.PLAY_FIRST -> resume()
             VkPlayerCommand.TOGGLE_PLAYBACK -> if (engine?.isPlaying == true) pause() else resume()
             VkPlayerCommand.PAUSE -> pause()
-            VkPlayerCommand.PREVIOUS -> move(-1, wrap = true)
-            VkPlayerCommand.NEXT -> move(1, wrap = true)
+            VkPlayerCommand.PREVIOUS -> move(-1, true, shuffle)
+            VkPlayerCommand.NEXT -> move(1, true, shuffle)
             VkPlayerCommand.SEEK -> engine?.takeIf { ready }?.let {
                 it.seekTo(it.duration.toLong() * percent.coerceIn(0, 100) / 100, MediaPlayer.SEEK_CLOSEST)
             }
@@ -117,9 +136,12 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
         ready = false
         engine?.release()
         engine = null
+        if (temporary) track?.audio?.delete()
+        temporary = false
     }
 
     private fun resume() {
+        wantPlayback = true
         val player = engine?.takeIf { ready } ?: return
         if (!hasFocus) {
             hasFocus = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -131,6 +153,7 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
     }
 
     private fun pause() {
+        wantPlayback = false
         engine?.takeIf { ready && it.isPlaying }?.pause()
         abandonFocus()
         handler.removeCallbacks(update)
@@ -140,17 +163,6 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
     private fun abandonFocus() {
         if (hasFocus) audio.abandonAudioFocusRequest(focus)
         hasFocus = false
-    }
-
-    private fun move(delta: Int, wrap: Boolean): Boolean {
-        val items = queue()
-        val index = items.indexOf(track)
-        if (index < 0) return false
-        val next = if (shuffle && items.size > 1) items.filter { it != track }.random()
-        else items.getOrNull(if (wrap) (index + delta + items.size) % items.size else index + delta)
-        if (next == null) return false
-        play(next)
-        return true
     }
 
     private fun fail() {
@@ -166,7 +178,7 @@ internal class OfflinePlayer(private val context: Context, private val queue: ()
         val fraction = if (duration > 0) position.toFloat() / duration else null
         state = OnlinePlayer(item.title, item.artist, fraction, if (fraction != null) 1f else null,
             time(position), "−${time(duration - position)}", duration > 0, player?.isPlaying == true,
-            false, null, shuffle, repeat, duration.toLong().takeIf { it > 0 }, position.toLong().takeIf { duration > 0 })
+            false, coverUrl, shuffle, repeat, duration.toLong().takeIf { it > 0 }, position.toLong().takeIf { duration > 0 })
     }
 
     private fun time(ms: Int): String = String.format(Locale.ROOT, "%d:%02d", ms / 60_000, ms / 1_000 % 60)

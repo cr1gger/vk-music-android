@@ -11,7 +11,6 @@ internal fun collectionActionScript(source: MusicSource, query: String, row: Mus
     $collectionMenuHelpers
     window.vkAndroidCollectionAction = 'pending';
     (async () => {
-        while (window.vkAndroidSearchProbe && current()) await delay(50);
         if (!current()) return false;
         if (modernList) {
             const model = modernTrackModel(el);
@@ -71,22 +70,6 @@ internal fun collectionActionScript(source: MusicSource, query: String, row: Mus
         else if (current()) window.ContextMenu?.close?.();
         window.vkAndroidCollectionAction = success ? 'success' : 'failure';
     }).catch(() => { window.vkAndroidCollectionAction = 'failure'; });
-    return true;
-""")
-
-internal fun searchMembershipScript(query: String, limit: Int) = musicScript("""
-    if (modernList || source !== 'SEARCH' || query !== ${JSONObject.quote(query)} ||
-        window.vkAndroidSearchProbe || window.vkAndroidCollectionAction === 'pending') return false;
-    const el = nodes.slice(0, $limit).find(el => !searchMembership.has(el));
-    if (!el) return false;
-    $collectionMenuHelpers
-    window.vkAndroidSearchProbe = true;
-    searchMenu().then(action => searchMembership.set(el, action?.saved ?? null))
-        .finally(async () => {
-            closeSearchMenu();
-            await waitFor(() => !select(menus).some(shown), 8);
-            window.vkAndroidSearchProbe = false;
-        });
     return true;
 """)
 

@@ -50,4 +50,50 @@ class MusicListCacheTest {
         assertEquals(snapshot(), cache.snapshot(key))
         assertFalse(cache.canRequest(key, 1_001))
     }
+
+    @Test fun membershipChangesPropagateAcrossRecordingAliasesAndRefreshCollection() {
+        val collectionKey = MusicListKey.of(MusicSource.COLLECTION)
+        val chartRow = row.copy(trackId = 42L, saved = true)
+        val alias = row.copy(key = "result-0", trackId = 42L, saved = true)
+        cache.put(key, snapshot().copy(rows = listOf(chartRow)), now = 1_000, refreshed = true)
+        cache.put(collectionKey, MusicSnapshot(MusicSource.COLLECTION, "", listOf(chartRow), null),
+            now = 1_000, refreshed = true)
+        val searchKey = MusicListKey.of(MusicSource.SEARCH, "track")
+        cache.put(searchKey, MusicSnapshot(MusicSource.SEARCH, "track", listOf(alias), null),
+            now = 1_000, refreshed = true)
+
+        cache.changed(collectionKey, chartRow)
+
+        assertEquals(false, cache.snapshot(key)?.rows?.single()?.saved)
+        assertEquals(false, cache.snapshot(searchKey)?.rows?.single()?.saved)
+        assertTrue(cache.canRequest(collectionKey, 1_001))
+        assertEquals(false, cache.membership(alias))
+
+        cache.changed(key, chartRow)
+
+        assertEquals(true, cache.snapshot(key)?.rows?.single()?.saved)
+        assertEquals(true, cache.snapshot(searchKey)?.rows?.single()?.saved)
+        assertEquals(true, cache.membership(alias))
+
+        val otherSearchKey = MusicListKey.of(MusicSource.SEARCH, "other")
+        cache.put(otherSearchKey, MusicSnapshot(MusicSource.SEARCH, "other", emptyList(), null),
+            now = 62_000, refreshed = true)
+        assertNull(cache.snapshot(key))
+        assertNull(cache.snapshot(searchKey))
+        cache.changed(collectionKey, chartRow)
+
+        assertEquals(false, cache.membership(alias))
+    }
+
+    @Test fun collectionRefreshKeepsVisibleSearchAndLeavesItImmediatelyRequestable() {
+        val searchKey = MusicListKey.of(MusicSource.SEARCH, "jazz")
+        val search = MusicSnapshot(MusicSource.SEARCH, "jazz", listOf(row), null)
+        val collectionKey = MusicListKey.of(MusicSource.COLLECTION)
+        cache.put(searchKey, search, now = 1_000, refreshed = true)
+        cache.put(collectionKey, MusicSnapshot(MusicSource.COLLECTION, "", emptyList(), null),
+            now = 62_000, refreshed = true, keep = searchKey)
+
+        assertEquals(search, cache.snapshot(searchKey))
+        assertTrue(cache.canRequest(searchKey, 62_001))
+    }
 }

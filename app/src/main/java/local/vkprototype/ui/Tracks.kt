@@ -182,21 +182,19 @@ internal fun MusicList(
     rows: List<MusicRow>,
     query: String,
     player: OnlinePlayer?,
+    currentKey: String?,
     actionPending: Boolean,
     savedKeys: Set<String>,
     savingKey: String?,
+    hasMore: Boolean,
     loadMore: () -> Unit,
-    inspectSearchRows: (Int) -> Unit,
     onRowClick: (row: MusicRow, current: Boolean) -> Unit,
     menu: @Composable ColumnScope.(row: MusicRow, close: () -> Unit) -> Unit,
 ) {
     var count by rememberSaveable(source, query) { mutableIntStateOf(25) }
-    LaunchedEffect(source, query, count) {
-        if (source == MusicSource.SEARCH) inspectSearchRows(count)
-    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
         itemsIndexed(rows.take(count), key = { _, row -> "${row.index}-${row.key}" }) { index, row ->
-            val current = player?.title == row.title && player.artist == row.artist
+            val current = row.key == currentKey
             TrackRow(
                 row.title, row.artist, row.cover, null, current, current && player?.playing == true,
                 onClick = { onRowClick(row, current) },
@@ -208,7 +206,7 @@ internal fun MusicList(
                 enabled = !actionPending,
             ) { close -> menu(this, row, close) }
         }
-        if (count < rows.size || source == MusicSource.COLLECTION || source == MusicSource.CHART && rows.size < 100) {
+        if (count < rows.size || hasMore) {
             item(key = "more") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                     TextButton(enabled = !actionPending, onClick = {

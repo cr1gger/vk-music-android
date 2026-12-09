@@ -102,10 +102,9 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         }
     }
     val session = owner?.session
-    val snapshot = session?.music
-    val offline = owner?.offline
-    val localTrack = offline?.track
-    val player = offline?.state ?: snapshot?.player
+    val nativePlayer = owner?.player
+    val localTrack = owner?.currentDownload
+    val player = nativePlayer?.state
     val favorites = owner?.favorites.orEmpty()
     val loginInProgress = session?.loginInProgress == true
     val loginRequired = session?.loginRequired == true
@@ -248,7 +247,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
 
     fun fullPlayer(open: Boolean) {
         showPlayer = open
-        if (localTrack == null) session?.showPlayer(open) { if (!it && open) notice = "Плеер VK не развернулся" }
     }
 
     fun command(command: VkPlayerCommand, percent: Int = 0) {
@@ -259,8 +257,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     }
 
     fun toggleMode(repeat: Boolean) {
-        if (localTrack != null) offline?.mode(repeat)
-        else session?.changeMode(repeat) { if (!it) notice = "Режим VK недоступен" }
+        nativePlayer?.mode(repeat)
     }
 
     fun changeCollection(from: MusicSource, listQuery: String, track: MusicRow) {
@@ -313,23 +310,27 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     val savedKeys = remember(favorites) { favorites.mapTo(mutableSetOf()) { it.key } }
     val actionPending = session?.trackActionPending == true
 
-    val currentRow = if (localTrack == null && player != null) {
-        snapshot?.rows?.firstOrNull { it.title == player.title && it.artist == player.artist }
-    } else null
+    val playingOnline = owner?.online
+    val currentRow = playingOnline?.let { playing ->
+        session?.listSnapshot(playing.source, playing.query)?.rows?.firstOrNull { it.key == playing.row.key }
+            ?: playing.row
+    }
     val currentSaved = localTrack ?: currentRow?.let { row -> favorites.firstOrNull { it.key == row.key } }
-        ?: player?.let { playing -> favorites.firstOrNull { it.title == playing.title && it.artist == playing.artist } }
-    val listSource = snapshot?.source
+    val listSource = playingOnline?.source
+    val inCollection = currentRow?.let {
+        session?.collectionMembership(it) ?: (listSource == MusicSource.COLLECTION || it.saved == true)
+    } == true
     val playerActions = listOf(
         when {
             currentRow == null || listSource == null ->
                 PlayerAction(AppIcons.LibraryAdd, "В мою музыку", enabled = false) {}
-            listSource == MusicSource.COLLECTION ->
+            inCollection && listSource == MusicSource.COLLECTION ->
                 PlayerAction(AppIcons.LibraryAddCheck, "В моей музыке", active = true, enabled = !actionPending) {
                     pendingRemoval = currentRow
                 }
-            currentRow.saved == true -> PlayerAction(AppIcons.LibraryAddCheck, "В моей музыке", active = true, enabled = false) {}
-            else -> PlayerAction(AppIcons.LibraryAdd, "В мою музыку", enabled = !actionPending, busy = actionPending) {
-                changeCollection(listSource, snapshot?.query.orEmpty(), currentRow)
+            inCollection -> PlayerAction(AppIcons.LibraryAddCheck, "В моей музыке", active = true, enabled = false) {}
+            else -> PlayerAction(AppIcons.LibraryAdd, "В мою музыку", enabled = !actionPending && listSource != MusicSource.COLLECTION, busy = actionPending) {
+                changeCollection(listSource, playingOnline?.query.orEmpty(), currentRow)
             }
         },
         when {
@@ -345,7 +346,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         },
     )
 
-    val message = notice ?: owner?.offlineNotice ?: offline?.error
+    val message = notice ?: owner?.offlineNotice ?: nativePlayer?.error
     // Service notices cannot be cleared from here, so shown ones are hidden until all notices are gone.
     val dismissed = remember { mutableStateListOf<String>() }
     LaunchedEffect(message) {
@@ -453,6 +454,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                 canSignOut = session?.available == true && !loginInProgress && !loginRequired && !signingOut,
                                                 onSignOut = {
                                                     if (session?.openSignOut() == true) {
+                                                        if (owner?.online != null) owner.stopProbe()
                                                         notice = null
                                                         settingsOpen = false
                                                     }
@@ -509,9 +511,10 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                     "Найдите музыку", "Введите название трека или исполнителя")
                                                 listSnapshot != null && listSnapshot.rows.isNotEmpty() -> savedStates.SaveableStateProvider(target) {
                                                     MusicList(
-                                                        list, listSnapshot.rows, listSnapshot.query, player, actionPending, savedKeys, owner?.saving,
+                                                        list, listSnapshot.rows, listSnapshot.query, player,
+                                                        playingOnline?.row?.key, actionPending, savedKeys, owner?.saving,
+                                                        hasMore = session.hasMore(list),
                                                         loadMore = { session.loadMore(list, listSnapshot.query) },
-                                                        inspectSearchRows = session::inspectSearchRows,
                                                         onRowClick = { row, current ->
                                                             if (current) fullPlayer(true)
                                                             else {
@@ -532,7 +535,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                                     pendingRemoval = row
                                                                 },
                                                             )
-                                                            row.saved == true -> DropdownMenuItem(
+                                                            (session.collectionMembership(row) ?: row.saved) == true -> DropdownMenuItem(
                                                                 text = { Text("В моей музыке") },
                                                                 leadingIcon = { Icon(AppIcons.LibraryAddCheck, null) },
                                                                 enabled = false,
@@ -675,7 +678,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                     confirmButton = {
                         TextButton(onClick = {
                             pendingRemoval = null
-                            changeCollection(MusicSource.COLLECTION, snapshot?.query.orEmpty(), track)
+                            changeCollection(MusicSource.COLLECTION, "", track)
                         }) { Text("Удалить") }
                     },
                     dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Отмена") } },
