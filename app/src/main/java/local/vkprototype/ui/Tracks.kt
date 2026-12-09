@@ -1,0 +1,302 @@
+package local.vkprototype.ui
+
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import local.vkprototype.data.OfflineTrack
+import local.vkprototype.data.cachedTrackArtwork
+import local.vkprototype.data.loadTrackArtwork
+import local.vkprototype.vkweb.MusicRow
+import local.vkprototype.vkweb.MusicSource
+import local.vkprototype.vkweb.OnlinePlayer
+import java.io.File
+
+/** Starts from the memory cache so covers do not blink when a row scrolls back into view. */
+@Composable
+internal fun rememberArtwork(url: String?, local: File?, maxSize: Int): Bitmap? = key(url, local, maxSize) {
+    produceState(cachedTrackArtwork(url, local, maxSize)) {
+        if (value == null) value = loadTrackArtwork(url, local, maxSize)
+    }.value
+}
+
+@Composable
+internal fun ArtworkImage(bitmap: Bitmap?, modifier: Modifier = Modifier, corner: Dp = 10.dp) {
+    Box(modifier.clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Crossfade(bitmap, Modifier.fillMaxSize(), label = "artwork") { image ->
+            if (image != null) {
+                Image(remember(image) { image.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(AppIcons.MusicNote, null, Modifier.fillMaxSize(0.42f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Artwork(url: String?, local: File?, modifier: Modifier = Modifier, corner: Dp = 10.dp, maxSize: Int = 192) =
+    ArtworkImage(rememberArtwork(url, local, maxSize), modifier, corner)
+
+/** Equalizer-like bars over the current cover; they freeze while playback is paused. */
+@Composable
+internal fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val bars: List<State<Float>> = if (playing) {
+        val transition = rememberInfiniteTransition(label = "bars")
+        listOf(460, 620, 540).map { duration ->
+            transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(duration, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "bar")
+        }
+    } else remember { listOf(0.4f, 0.75f, 0.55f).map { mutableFloatStateOf(it) } }
+    Canvas(modifier) {
+        val width = size.width / 5
+        bars.forEachIndexed { index, bar ->
+            val height = size.height * bar.value
+            drawRoundRect(color, Offset(index * width * 2, size.height - height), Size(width, height), CornerRadius(width / 2))
+        }
+    }
+}
+
+@Composable
+internal fun TrackRow(
+    title: String,
+    artist: String,
+    cover: String?,
+    localCover: File?,
+    current: Boolean,
+    playing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    number: Int? = null,
+    duration: String = "",
+    saved: Boolean = false,
+    saving: Boolean = false,
+    enabled: Boolean = true,
+    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val rowColor by animateColorAsState(if (current) colors.primaryContainer else Color.Transparent, tween(250), label = "row")
+    val overlay by animateFloatAsState(if (current) 1f else 0f, tween(250), label = "overlay")
+    Row(
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(rowColor)
+            .clickable(enabled = enabled, onClickLabel = if (current) "Открыть плеер" else "Воспроизвести",
+                role = Role.Button, onClick = onClick)
+            .semantics { if (current) stateDescription = if (playing) "Сейчас играет" else "На паузе" }
+            .heightIn(min = 72.dp).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (number != null) {
+            Text("$number", Modifier.width(30.dp).padding(end = 6.dp), style = MaterialTheme.typography.labelLarge,
+                color = if (current) colors.primary else colors.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+        Box(Modifier.size(56.dp)) {
+            Artwork(cover, localCover, Modifier.fillMaxSize())
+            if (overlay > 0f) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay }.clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                    NowPlayingBars(playing, Color.White, Modifier.size(20.dp))
+                }
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            if (artist.isNotBlank()) {
+                Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant)
+            }
+        }
+        AnimatedContent(
+            when { saving -> 2; saved -> 1; else -> 0 },
+            transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.6f)) togetherWith fadeOut() },
+            label = "offline",
+        ) { state ->
+            when (state) {
+                2 -> CircularProgressIndicator(Modifier.padding(horizontal = 4.dp).size(16.dp), strokeWidth = 2.dp)
+                1 -> Icon(AppIcons.DownloadDone, "Сохранён на телефоне", Modifier.padding(horizontal = 2.dp).size(20.dp),
+                    tint = colors.primary)
+                else -> Spacer(Modifier.size(0.dp))
+            }
+        }
+        if (duration.isNotBlank() && duration != "0:00") {
+            Text(duration, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, enabled = enabled) {
+                Icon(AppIcons.MoreVert, "Действия с треком", tint = colors.onSurfaceVariant)
+            }
+            DropdownMenu(menuOpen, { menuOpen = false }) { menu(this) { menuOpen = false } }
+        }
+    }
+}
+
+@Composable
+internal fun MusicList(
+    source: MusicSource,
+    rows: List<MusicRow>,
+    query: String,
+    player: OnlinePlayer?,
+    currentKey: String?,
+    actionPending: Boolean,
+    savedKeys: Set<String>,
+    savingKey: String?,
+    hasMore: Boolean,
+    loadMore: () -> Unit,
+    onRowClick: (row: MusicRow, current: Boolean) -> Unit,
+    menu: @Composable ColumnScope.(row: MusicRow, close: () -> Unit) -> Unit,
+) {
+    var count by rememberSaveable(source, query) { mutableIntStateOf(25) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        itemsIndexed(rows.take(count), key = { _, row -> "${row.index}-${row.key}" }) { index, row ->
+            val current = row.key == currentKey
+            TrackRow(
+                row.title, row.artist, row.cover, null, current, current && player?.playing == true,
+                onClick = { onRowClick(row, current) },
+                modifier = Modifier.animateItem(),
+                number = if (source == MusicSource.CHART) index + 1 else null,
+                duration = row.duration,
+                saved = row.key in savedKeys,
+                saving = savingKey == row.key,
+                enabled = !actionPending,
+            ) { close -> menu(this, row, close) }
+        }
+        if (count < rows.size || hasMore) {
+            item(key = "more") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    TextButton(enabled = !actionPending, onClick = {
+                        if (count >= rows.size) loadMore()
+                        count += 25
+                    }) { Text("Показать ещё") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DownloadsList(
+    tracks: List<OfflineTrack>,
+    summary: String,
+    currentKey: String?,
+    playing: Boolean,
+    onRowClick: (track: OfflineTrack, current: Boolean) -> Unit,
+    remove: (OfflineTrack) -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        item(key = "summary") {
+            Text(summary, Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(tracks, key = { it.key }) { track ->
+            val current = track.key == currentKey
+            TrackRow(track.title, track.artist, null, track.cover, current, current && playing,
+                onClick = { onRowClick(track, current) }, modifier = Modifier.animateItem(), saved = true) { close ->
+                DropdownMenuItem(
+                    text = { Text("Удалить с телефона") },
+                    leadingIcon = { Icon(AppIcons.Delete, null) },
+                    onClick = {
+                        close()
+                        remove(track)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SkeletonList(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val pulse by transition.animateFloat(0.45f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse")
+    val color = MaterialTheme.colorScheme.surfaceContainerHighest
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp).graphicsLayer { alpha = pulse }
+            .semantics { contentDescription = "Загрузка" },
+    ) {
+        repeat(8) { index ->
+            Row(Modifier.height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).background(color, RoundedCornerShape(10.dp)))
+                Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth(if (index % 2 == 0) 0.6f else 0.45f).height(14.dp).background(color, CircleShape))
+                    Box(Modifier.fillMaxWidth(0.35f).height(12.dp).background(color, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StateMessage(
+    icon: ImageVector?,
+    title: String,
+    text: String? = null,
+    progress: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (progress) {
+            CircularProgressIndicator(Modifier.size(40.dp))
+        } else if (icon != null) {
+            Box(Modifier.size(72.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Text(title, Modifier.padding(top = 20.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (text != null) {
+            Text(text, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+        Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
+    }
+}

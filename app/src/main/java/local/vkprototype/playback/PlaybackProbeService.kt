@@ -28,11 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import local.vkprototype.R
 import local.vkprototype.data.OfflineLibrary
 import local.vkprototype.data.OfflineTrack
+import local.vkprototype.data.autoDownloadKey
 import local.vkprototype.data.loadTrackArtwork
+import local.vkprototype.data.settingsStore
 import local.vkprototype.ui.MainActivity
 import local.vkprototype.vkweb.MusicRow
 import local.vkprototype.vkweb.MusicSource
@@ -41,9 +44,11 @@ import local.vkprototype.vkweb.VkPlayerCommand
 import local.vkprototype.vkweb.VkPlayerControls
 import local.vkprototype.vkweb.VkWebSession
 import java.io.File
+import java.io.IOException
 import kotlin.math.roundToInt
 
 internal class PlaybackProbeService : Service() {
+    data class OnlineTrack(val source: MusicSource, val query: String, val row: MusicRow)
     inner class LocalBinder : Binder() {
         val service: PlaybackProbeService get() = this@PlaybackProbeService
     }
@@ -52,7 +57,16 @@ internal class PlaybackProbeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val library by lazy { OfflineLibrary(this) }
-    val offline by lazy { OfflinePlayer(this) { favorites } }
+    val player by lazy { NativePlayer(this, ::move) }
+    var online by mutableStateOf<OnlineTrack?>(null)
+        private set
+    val currentDownload: OfflineTrack? get() = player.track.takeIf { online == null }
+    private val playbackCache by lazy { File(cacheDir, "playback-audio") }
+    private var playbackJob: Job? = null
+    private var playWhenReady = true
+    private var onlineQueue = emptyList<MusicRow>()
+    private var queueOffset: Int? = null
+    private var queuePageJob: Job? = null
     var favorites by mutableStateOf(emptyList<OfflineTrack>())
         private set
     var saving by mutableStateOf<String?>(null)
@@ -60,12 +74,13 @@ internal class PlaybackProbeService : Service() {
     var offlineNotice by mutableStateOf<String?>(null)
         private set
     private var mediaSession: MediaSession? = null
-    private var usingOffline = false
     private var emptySince = 0L
     private var shownCard: Card? = null
     private var artworkSource: Pair<String?, File?>? = null
     private var artwork: Bitmap? = null
     private var artworkJob: Job? = null
+    private var autoDownload = false
+    private var autoSaved: String? = null
 
     private data class Card(val title: String, val artist: String, val duration: Long?,
                             val controls: VkPlayerControls, val artwork: Bitmap?)
@@ -73,22 +88,16 @@ internal class PlaybackProbeService : Service() {
     private val refreshControls = object : Runnable {
         override fun run() {
             val owner = mediaSession ?: return
-            val web = session
-            if (usingOffline) {
-                val state = offline.state
-                val controls = VkPlayerControls(state != null && !state.playing, state?.playing == true,
-                    favorites.isNotEmpty(), favorites.isNotEmpty())
-                updateControls(owner, state, controls, offline.track?.cover)
-            } else if (web != null) {
-                web.refreshMusic()
-                web.readControls { result ->
-                    if (mediaSession === owner && session === web && !usingOffline) {
-                        updateControls(owner, web.music?.player, result)
-                    }
-                }
-            } else {
-                updateControls(owner, null, null)
+            val playing = player.state
+            if (autoDownload && playing?.playing == true) autoSave()
+            val pending = online?.takeIf { playing == null && playbackJob?.isActive == true }
+            val state = playing ?: pending?.row?.let { row ->
+                OnlinePlayer(row.title, row.artist, null, null, "", "", false, false, false, row.cover, null, null)
             }
+            val canSkip = if (online != null) onlineQueue.size > 1 || queueOffset != null else favorites.size > 1
+            val controls = VkPlayerControls(playing?.canSeek == true && !playing.playing,
+                playing?.playing == true, canSkip, canSkip)
+            updateControls(owner, state, controls, currentDownload?.cover)
             if (mediaSession === owner) handler.postDelayed(this, 800)
         }
     }
@@ -100,22 +109,40 @@ internal class PlaybackProbeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        playbackCache.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".m4a") }.forEach(File::delete)
         work.launch { favorites = library.read() }
-    }
-
-    fun saveTrack(source: MusicSource, row: MusicRow) {
-        val web = session ?: return
-        if (saving != null || favorites.any { it.key == row.key }) return
-        saving = row.key
-        offlineNotice = null
         work.launch {
             try {
-                val saved = library.save(row) { audio, cover -> web.downloadTrack(source, row, audio, cover) }
+                settingsStore.data.collect { preferences ->
+                    autoDownload = preferences[autoDownloadKey] == true
+                }
+            } catch (_: IOException) {
+                autoDownload = false
+            }
+        }
+    }
+
+    private fun autoSave() {
+        val track = online?.takeIf { it.source != MusicSource.SEARCH } ?: return
+        if (saving != null || track.row.key == autoSaved) return
+        autoSaved = track.row.key
+        saveTrack(track.source, track.row, quiet = true)
+    }
+
+    fun saveTrack(source: MusicSource, row: MusicRow, quiet: Boolean = false) {
+        val web = session ?: return
+        if (source == MusicSource.SEARCH || saving != null || favorites.any { it.key == row.key }) return
+        saving = row.key
+        if (!quiet) offlineNotice = null
+        work.launch {
+            try {
+                val saved = library.save(row) { audio, cover -> web.downloadTrack(row, audio, cover) }
                 favorites = listOf(saved) + favorites
+                if (!quiet) offlineNotice = "\u0422\u0440\u0435\u043a \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d \u0432 \u00ab\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0438\u00bb"
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                offlineNotice = "Не удалось сохранить трек. Попробуйте ещё раз"
+                if (!quiet) offlineNotice = "Не удалось сохранить трек. Попробуйте ещё раз"
             } finally {
                 saving = null
             }
@@ -123,19 +150,120 @@ internal class PlaybackProbeService : Service() {
     }
 
     fun playOffline(track: OfflineTrack) {
+        clearPlayback()
         offlineNotice = null
-        session?.pauseForOffline()
-        usingOffline = true
-        offline.play(track)
+        player.play(track)
         startMediaControls()
     }
 
     fun playOnline(source: MusicSource, query: String, row: MusicRow, onResult: (Boolean) -> Unit) {
         val web = session ?: return onResult(false)
-        usingOffline = false
-        offline.stop()
+        val snapshot = web.listSnapshot(source, query)
+        onlineQueue = snapshot?.rows.orEmpty().ifEmpty { listOf(row) }
+        queueOffset = snapshot?.nextOffset
+        playOnlineTrack(OnlineTrack(source, query, row), onResult)
+    }
+
+    private fun playOnlineTrack(track: OnlineTrack, onResult: (Boolean) -> Unit = {}) {
+        val web = session ?: return onResult(false)
+        queuePageJob?.cancel()
+        queuePageJob = null
+        playbackJob?.cancel()
+        player.stop()
+        online = track
+        playWhenReady = true
+        offlineNotice = null
         startMediaControls()
-        web.playRow(source, query, row, onResult = onResult)
+        playbackJob = work.launch {
+            var pending: File? = null
+            try {
+                if (!playbackCache.isDirectory && !playbackCache.mkdirs()) throw IOException("Playback cache is unavailable")
+                val audio = File.createTempFile("track-", ".m4a", playbackCache)
+                pending = audio
+                val duration = web.downloadTrack(track.row, audio)
+                ensureActive()
+                val row = track.row
+                player.play(OfflineTrack(row.key, row.title, row.artist, audio), temporary = true,
+                    coverUrl = row.cover, start = playWhenReady, expectedDuration = duration)
+                pending = null
+                onResult(true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                offlineNotice = "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u0442\u0440\u0435\u043a \u0434\u043b\u044f \u0432\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0434\u0435\u043d\u0438\u044f"
+                onResult(false)
+            } finally {
+                pending?.delete()
+            }
+        }
+        if (mediaSession != null) {
+            handler.removeCallbacks(refreshControls)
+            refreshControls.run()
+        }
+    }
+
+    private fun move(delta: Int, wrap: Boolean, shuffle: Boolean): Boolean {
+        val current = online
+        if (current != null) {
+            val recent = session?.listSnapshot(current.source, current.query)
+            if (recent != null && recent.rows.size > onlineQueue.size && recent.rows.any { it.key == current.row.key }) {
+                onlineQueue = recent.rows
+                queueOffset = recent.nextOffset
+            }
+            val index = onlineQueue.indexOfFirst { it.key == current.row.key }
+            if (delta > 0 && !shuffle && index == onlineQueue.lastIndex && queueOffset != null) {
+                return loadNextForQueue(current)
+            }
+            val next = adjacent(onlineQueue, onlineQueue.getOrNull(index), delta, wrap, shuffle) ?: return false
+            playOnlineTrack(current.copy(row = next))
+        } else {
+            val next = adjacent(favorites, player.track, delta, wrap, shuffle) ?: return false
+            playOffline(next)
+        }
+        return true
+    }
+
+    private fun loadNextForQueue(current: OnlineTrack): Boolean {
+        val web = session ?: return false
+        if (queuePageJob?.isActive == true) return true
+        val offset = queueOffset ?: return false
+        queuePageJob = work.launch {
+            try {
+                var cursor: Int? = offset
+                val seen = onlineQueue.mapTo(mutableSetOf()) { it.key }
+                while (cursor != null) {
+                    val page = web.loadCollectionPage(cursor)
+                    ensureActive()
+                    if (online !== current) return@launch
+                    queueOffset = page.nextOffset
+                    val added = page.rows.filter { seen.add(it.key) }
+                    if (added.isNotEmpty()) {
+                        onlineQueue = onlineQueue + added
+                        queuePageJob = null
+                        playOnlineTrack(current.copy(row = added.first()))
+                        return@launch
+                    }
+                    cursor = page.nextOffset
+                }
+                player.command(VkPlayerCommand.PAUSE, 0)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                offlineNotice = "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0435 \u0442\u0440\u0435\u043a\u0438"
+            }
+        }
+        return true
+    }
+
+    private fun clearPlayback() {
+        queuePageJob?.cancel()
+        queuePageJob = null
+        queueOffset = null
+        playbackJob?.cancel()
+        playbackJob = null
+        player.stop()
+        online = null
+        onlineQueue = emptyList()
     }
 
     fun command(command: VkPlayerCommand, percent: Int, onResult: (Boolean) -> Unit) {
@@ -144,17 +272,18 @@ internal class PlaybackProbeService : Service() {
     }
 
     fun refreshVisibleMusic() {
-        if (mediaSession == null || usingOffline) session?.refreshMusic()
+        session?.refreshMusic()
     }
 
     fun removeOffline(track: OfflineTrack) {
         if (track !in favorites) return
-        if (offline.track == track) stopProbe()
+        if (currentDownload == track) stopProbe()
         offlineNotice = null
         work.launch {
             try {
                 library.remove(track)
                 favorites = favorites - track
+                offlineNotice = "\u0422\u0440\u0435\u043a \u0443\u0434\u0430\u043b\u0451\u043d \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430"
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -166,7 +295,6 @@ internal class PlaybackProbeService : Service() {
     fun attach(host: FrameLayout) {
         val view = session ?: VkWebSession(
             MutableContextWrapper(host.context).also { webContext = it },
-            onRendererGone = { if (!usingOffline) stopProbe() },
         ).also {
             session = it
         }
@@ -193,8 +321,7 @@ internal class PlaybackProbeService : Service() {
     }
 
     fun stopProbe() {
-        if (usingOffline) offline.stop() else session?.pauseForOffline()
-        usingOffline = false
+        clearPlayback()
         releaseMediaSession()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -202,7 +329,7 @@ internal class PlaybackProbeService : Service() {
 
     override fun onDestroy() {
         work.cancel()
-        offline.stop()
+        clearPlayback()
         releaseMediaSession()
         discardSession()
         super.onDestroy()
@@ -221,13 +348,15 @@ internal class PlaybackProbeService : Service() {
     }
 
     private fun sendCommand(command: VkPlayerCommand, percent: Int, onResult: (Boolean) -> Unit) {
-        if (usingOffline) {
-            offline.command(command, percent)
-            onResult(true)
-        } else {
-            val web = session ?: return onResult(false)
-            web.sendPlayerCommand(command, percent, onResult)
-        }
+        if (playbackJob?.isActive == true) {
+            when (command) {
+                VkPlayerCommand.PLAY, VkPlayerCommand.PLAY_FIRST -> playWhenReady = true
+                VkPlayerCommand.PAUSE -> playWhenReady = false
+                VkPlayerCommand.TOGGLE_PLAYBACK -> playWhenReady = !playWhenReady
+                else -> player.command(command, percent)
+            }
+        } else player.command(command, percent)
+        onResult(true)
     }
 
     private fun dispatch(command: VkPlayerCommand, percent: Int = 0) {
@@ -264,9 +393,9 @@ internal class PlaybackProbeService : Service() {
                     if (action == STOP) stopProbe()
                 }
                 override fun onSeekTo(pos: Long) {
-                    val player = if (usingOffline) offline.state else session?.music?.player
-                    val duration = player?.durationMs ?: return
-                    if (player.canSeek) dispatch(VkPlayerCommand.SEEK,
+                    val playing = player.state ?: return
+                    val duration = playing.durationMs ?: return
+                    if (playing.canSeek) dispatch(VkPlayerCommand.SEEK,
                         (pos.coerceIn(0, duration).toDouble() / duration * 100).roundToInt())
                 }
             }, handler)
@@ -334,6 +463,10 @@ internal class PlaybackProbeService : Service() {
 
     private fun updateControls(owner: MediaSession, player: OnlinePlayer?, controls: VkPlayerControls?, cover: File? = null) {
         if (player == null) {
+            if (playbackJob?.isActive == true) {
+                emptySince = 0L
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             if (emptySince == 0L) emptySince = now
             if (now - emptySince >= 12_000) stopProbe()
@@ -404,4 +537,12 @@ internal class PlaybackProbeService : Service() {
         const val STOP = "local.vkprototype.playback.STOP"
         const val STOP_ICON = android.R.drawable.ic_menu_close_clear_cancel
     }
+}
+
+
+internal fun <T> adjacent(items: List<T>, current: T?, delta: Int, wrap: Boolean, shuffle: Boolean): T? {
+    val index = items.indexOf(current)
+    if (index < 0) return null
+    if (shuffle && items.size > 1) return items.filter { it != current }.random()
+    return items.getOrNull(if (wrap) (index + delta + items.size) % items.size else index + delta)
 }

@@ -1,80 +1,115 @@
 package local.vkprototype.vkweb
 
-import android.webkit.WebView
+import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.time.Duration
 import kotlin.coroutines.coroutineContext
-import kotlin.coroutines.resume
+import kotlin.math.abs
 
-internal fun offlineSourceScript(row: MusicRow) = """
-    (() => {
-        const key = ${JSONObject.quote(row.key)};
-        const params = new URLSearchParams(location.search);
-        const route = location.pathname;
-        if (!['https://m.vk.ru', 'https://m.vk.com'].includes(location.origin) ||
-            (route !== '/.well-known/vkprototype-collection' && !/^\/audio(?:s-?\d+)?\/?${'$'}/.test(route)) || params.has('q')) return false;
-        const elements = route === '/.well-known/vkprototype-collection' ? [] :
-            document.querySelectorAll('.AudioPlaylistRoot > .audio_item[data-id]');
-        const item = Array.from(elements).find(el => el.dataset.id === key);
-        const raw = item?.dataset.audio ?? window.vkAndroidOfflineRows?.get(key);
-        if (!raw) return false;
-        const handle = {state: 'pending'};
-        window.vkAndroidOfflineSource = handle;
-        const allowed = u => u.protocol === 'https:' && !u.username && !u.password && !u.port &&
-            /(?:^|\.)(vkuser\.net|okcdn\.ru)${'$'}/i.test(u.hostname);
-        (async () => {
-            const track = JSON.parse(raw);
-            if (key !== String(track[1]) + '_' + String(track[0])) throw new Error();
-            const streams = JSON.parse(track[12]).audio_streams;
-            const url = new URL(streams.find(stream => stream.type === 'dash').url);
-            if (!allowed(url)) throw new Error();
-            const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(6000)});
-            if (!response.ok || !response.headers.get('content-type')?.includes('application/dash+xml')) throw new Error();
-            const xml = new DOMParser().parseFromString(await response.text(), 'application/xml');
-            const root = xml.documentElement;
-            if (root.localName !== 'MPD' || root.getAttribute('type') !== 'static' ||
-                xml.getElementsByTagNameNS('*', 'Period').length !== 1 ||
-                xml.getElementsByTagNameNS('*', 'ContentProtection').length) throw new Error();
-            const duration = Number(/^PT(\d+(?:\.\d+)?)S${'$'}/.exec(root.getAttribute('mediaPresentationDuration') || '')?.[1]);
-            if (!(duration > 0) || Math.abs(duration - Number(track[5])) > 2) throw new Error();
-            const reps = Array.from(xml.getElementsByTagNameNS('*', 'Representation'))
-                .filter(rep => rep.getAttribute('mimeType') === 'audio/mp4' &&
-                    rep.getAttribute('codecs') === 'mp4a.40.2' && rep.getElementsByTagNameNS('*', 'SegmentBase').length)
-                .sort((a, b) => Number(a.getAttribute('bandwidth')) - Number(b.getAttribute('bandwidth')));
-            const base = reps[0]?.getElementsByTagNameNS('*', 'BaseURL')[0]?.textContent?.trim();
-            const audio = base ? new URL(base, response.url) : null;
-            if (!audio || !allowed(audio) || audio.searchParams.has('bytes')) throw new Error();
-            const cover = typeof track[14] === 'string' ? track[14].split(',').find(value => value.startsWith('https:')) : '';
-            Object.assign(handle, {state: 'ready', audio: audio.href, cover: cover || '', duration: Math.round(duration * 1000)});
-        })().catch(() => { handle.state = 'failed'; });
-        return true;
-    })()
-""".trimIndent()
-
-internal suspend fun WebView.evaluateOffline(script: String): String? = suspendCancellableCoroutine { result ->
-    evaluateJavascript(script) { if (result.isActive) result.resume(it) }
-}
-
-internal suspend fun downloadVkOfflineFiles(result: JSONObject, audio: File, cover: File, userAgent: String): Long {
-    val source = offlineUrl(result.getString("audio"), audioHosts) ?: throw IOException("Invalid audio host")
+internal suspend fun downloadVkTrack(track: JSONObject, row: MusicRow, audio: File, cover: File?, userAgent: String): Long {
+    val streams = track.getJSONArray("audio_streams")
+    val manifest = (0 until streams.length()).firstNotNullOfOrNull { index ->
+        streams.optJSONObject(index)?.takeIf { it.optString("type") == "dash" }
+            ?.optString("url")?.let { offlineUrl(it, audioHosts) }
+    } ?: throw IOException("VK audio source is unavailable")
+    val (source, duration) = withContext(Dispatchers.IO) {
+        readManifest(manifest, track.getLong("duration"), userAgent)
+    }
     downloadFile(source, audio, "audio/mp4", 100_000_000, userAgent)
-    val picture = offlineUrl(result.optString("cover"), setOf("vkuserphoto.ru", "userapi.com"))
-    if (picture != null) {
+    val picture = row.cover?.let { offlineUrl(it, setOf("vkuserphoto.ru", "userapi.com")) }
+    if (picture != null && cover != null) {
         try {
             downloadFile(picture, cover, "image/", 2_000_000, userAgent)
         } catch (_: IOException) {
             cover.delete()
         }
     }
-    return result.getLong("duration")
+    return duration
 }
+
+private suspend fun readManifest(uri: URI, expectedSeconds: Long, userAgent: String): Pair<URI, Long> {
+    val connection = uri.toURL().openConnection() as HttpURLConnection
+    try {
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.setRequestProperty("User-Agent", userAgent)
+        if (connection.responseCode != 200 || connection.contentType?.substringBefore(';') != "application/dash+xml") {
+            throw IOException("VK audio manifest is unavailable")
+        }
+        val manifest = connection.inputStream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8_192)
+            while (true) {
+                coroutineContext.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (output.size() + count > 256_000) throw IOException("VK audio manifest is too large")
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        return parseVkManifest(manifest, uri, expectedSeconds)
+    } finally {
+        connection.disconnect()
+    }
+}
+
+internal fun parseVkManifest(bytes: ByteArray, uri: URI, expectedSeconds: Long): Pair<URI, Long> {
+    val xml = Xml.newPullParser()
+    xml.setInput(bytes.inputStream(), null)
+    var duration = 0L
+    var periods = 0
+    var representation: AudioRepresentation? = null
+    var selected: AudioRepresentation? = null
+    fun attribute(name: String) = xml.getAttributeValue(null, name)
+    while (xml.eventType != XmlPullParser.END_DOCUMENT) {
+        when (xml.eventType) {
+            XmlPullParser.DOCDECL -> throw IOException("Unexpected VK audio manifest declaration")
+            XmlPullParser.START_TAG -> when (xml.name) {
+                "MPD" -> {
+                    if (xml.depth != 1 || attribute("type") != "static") throw IOException("Invalid VK audio manifest")
+                    duration = Duration.parse(attribute("mediaPresentationDuration") ?: "").toMillis()
+                }
+                "Period" -> periods++
+                "ContentProtection" -> throw IOException("VK audio source requires content protection")
+                "Representation" -> if (attribute("mimeType") == "audio/mp4" && attribute("codecs") == "mp4a.40.2") {
+                    representation = AudioRepresentation(attribute("bandwidth")?.toLongOrNull() ?: Long.MAX_VALUE)
+                }
+                "BaseURL" -> representation?.let { it.base = xml.nextText().trim() }
+                "SegmentBase" -> representation?.segmentBase = true
+            }
+            XmlPullParser.END_TAG -> if (xml.name == "Representation") {
+                val current = representation
+                if (current?.segmentBase == true && !current.base.isNullOrBlank() &&
+                    (selected == null || current.bandwidth < selected.bandwidth)
+                ) selected = current
+                representation = null
+            }
+        }
+        xml.nextToken()
+    }
+    if (periods != 1 || duration <= 0 || expectedSeconds <= 0 || abs(duration - expectedSeconds * 1_000) > 2_000) {
+        throw IOException("VK audio duration does not match the track")
+    }
+    val source = selected?.base?.let { offlineUrl(uri.resolve(it).toString(), audioHosts) }
+        ?: throw IOException("VK audio file is unavailable")
+    if (source.rawQuery.orEmpty().split('&').any { it.substringBefore('=') == "bytes" }) {
+        throw IOException("VK returned a partial audio file")
+    }
+    return source to duration
+}
+
+private data class AudioRepresentation(val bandwidth: Long, var base: String? = null, var segmentBase: Boolean = false)
 
 private val audioHosts = setOf("vkuser.net", "okcdn.ru")
 
