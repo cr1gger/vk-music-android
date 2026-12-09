@@ -26,6 +26,7 @@
 | [VkWebSession.kt](app/src/main/java/local/vkprototype/vkweb/VkWebSession.kt) | WebView, видимый только при входе, прямая загрузка и повтор коллекции, мобильные маршруты плеера и чарта, штатный выход VK в фоне, команды плеера и обработка ошибок |
 | [VkAdBlock.kt](app/src/main/java/local/vkprototype/vkweb/VkAdBlock.kt), [правила](app/src/main/assets/vk-adblock.txt) | Фильтр запросов музыкального WebView на базе adblock-client и AdGuard Russian filter |
 | [VkPlayerCommand.kt](app/src/main/java/local/vkprototype/vkweb/VkPlayerCommand.kt) | DOM-команды и чтение доступных действий мобильного плеера VK |
+| [MusicListCache.kt](app/src/main/java/local/vkprototype/vkweb/MusicListCache.kt) | Минутный кэш коллекции и чарта с интервалом повтора после ошибки. Выдача поиска хранится для отображения до следующего поиска |
 | [VkMusic.kt](app/src/main/java/local/vkprototype/vkweb/VkMusic.kt) | Скрипт снимка музыкального раздела VK с обложками строк и прогрессом аудиоэлемента, разбор пакета нативным клиентом. |
 | [VkCollectionAction.kt](app/src/main/java/local/vkprototype/vkweb/VkCollectionAction.kt) | Действия со строками мобильного VK, проверка сохранённых треков и подтверждение изменений коллекции |
 | [VkOfflineDownload.kt](app/src/main/java/local/vkprototype/vkweb/VkOfflineDownload.kt) | Получение DASH-манифеста выбранной записи из разметки или модели VK и проверенная загрузка аудиофайла |

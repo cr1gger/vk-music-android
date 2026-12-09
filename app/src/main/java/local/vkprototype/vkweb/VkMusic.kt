@@ -1,4 +1,4 @@
-﻿package local.vkprototype.vkweb
+package local.vkprototype.vkweb
 
 import org.json.JSONObject
 
@@ -75,6 +75,13 @@ internal val MODERN_TRACK_COMPONENTS = """
             yield fiber;
         }
     }
+    const modernTrackModel = el => {
+        for (const component of modernTrackComponents(el)) {
+            const track = component.memoizedProps?.track;
+            if (track?.entity) return track;
+        }
+        return null;
+    };
 """.trimIndent()
 
 internal const val COLLECTION_ROWS = ".AudioBlock_music_audios .AudioPlaylistRoot > .audio_item[data-id]"
@@ -152,7 +159,8 @@ internal fun musicScript(body: String): String = """
         const modernChart = location.pathname === '$CHART_PATH' &&
             document.querySelector('[data-testid=MusicPlaylistPage]')?.dataset.id === '$CHART_PATH'.split('/').at(-1);
         const modernCollection = params.get('section') === 'my_audios';
-        const modernList = modernChart || modernCollection;
+        const modernSearch = !!query && !!document.querySelector('[data-testid=AudioCatalogPageContent]');
+        const modernList = modernChart || modernCollection || modernSearch;
         const chartRows = select('.AudioPlaylistRoot > .audio_item[data-id]');
         const source = modernChart || chart && chartRows.length > 0 ? 'CHART' : query ? 'SEARCH' :
             modernCollection || params.get('section') === 'my' ? 'COLLECTION' : null;
@@ -239,6 +247,8 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
     const cover = expanded('photoImage')?.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)$/)?.[1] ||
         (typeof activeTrack?.[14] === 'string' ? activeTrack[14].split(',').find(value => value.startsWith('https:')) : null);
     const loaded = expanded('progressLoaded')?.style.width || '';
+    const emptyList = nodes.length === 0 && select('[data-testid*=Empty], .vkuiPlaceholder__host')
+        .some(el => /ничего не (нашли|найдено)|нет треков|треков пока нет/i.test(clean(el)));
     const coverOfAudio = $COVER_OF_AUDIO;
     const covers = window.vkAndroidCovers ??= new WeakMap();
     const coverOf = el => {
@@ -248,8 +258,9 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
             covers.set(el, url);
             return url;
         }
+        const thumb = modernList ? modernTrackModel(el)?.entity?.apiAudio?.thumb : null;
         const image = el.querySelector('img');
-        const url = image?.currentSrc || image?.src || '';
+        const url = thumb?.photo_300 || image?.currentSrc || image?.src || '';
         if (!url.startsWith('https:')) return null;
         covers.set(el, url);
         return url;
@@ -258,11 +269,12 @@ internal fun musicSnapshotScript(generation: Int): String = musicScript("""
         source === 'COLLECTION' && el.classList.contains('ai_deleted') ? null : ({
         key: identify(el, i), title: titleOf(el), artist: artistOf(el), cover: coverOf(el),
         duration: clean(el.querySelector('.ai_dur,[data-testid=MusicTrackCell_Duration]')).slice(0, 20),
-        saved: source === 'CHART' && !modernList ? el.classList.contains('ai_added') :
+        saved: modernList ? modernTrackModel(el)?.like?.isActive :
+            source === 'CHART' ? el.classList.contains('ai_added') :
             source === 'SEARCH' ? searchMembership.get(el) : undefined
     }));
     window.vkAndroidMusic.postMessage(JSON.stringify({
-        version: 1, generation: $generation, source, query: query.slice(0, 160), rows,
+        version: 1, generation: $generation, source, query: query.slice(0, 160), rows, emptyList,
         player: title ? {
             title, artist,
             position: fraction(slider) ?? (mediaDuration ? Math.min(1, media.currentTime / mediaDuration) : null),

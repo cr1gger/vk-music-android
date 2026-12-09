@@ -4,7 +4,8 @@ import org.json.JSONObject
 
 internal fun collectionActionScript(source: MusicSource, query: String, row: MusicRow) = musicScript("""
     if (source !== '${source.name}' || query !== ${JSONObject.quote(query)}) return false;
-    const el = nodes[${row.index}];
+    const el = modernList ? nodes.find(node => identify(node) === ${JSONObject.quote(row.key)}) :
+        nodes[${row.index}];
     if (!el || identify(el, ${row.index}) !== ${JSONObject.quote(row.key)} ||
         titleOf(el) !== ${JSONObject.quote(row.title)} || artistOf(el) !== ${JSONObject.quote(row.artist)}) return false;
     $collectionMenuHelpers
@@ -12,6 +13,20 @@ internal fun collectionActionScript(source: MusicSource, query: String, row: Mus
     (async () => {
         while (window.vkAndroidSearchProbe && current()) await delay(50);
         if (!current()) return false;
+        if (modernList) {
+            const model = modernTrackModel(el);
+            const saved = source !== 'COLLECTION';
+            if (!model?.like) return false;
+            const action = await searchMenu();
+            if (!action) return false;
+            if (action.saved === saved) return saved;
+            if (!click(action.button)) return false;
+            for (let i = 0; i < 30 && page === location.href; i++) {
+                await delay(120);
+                if (model.like.isActive === saved && !model.like.isPending) return true;
+            }
+            return false;
+        }
         if (source === 'SEARCH') {
             await waitFor(() => !select(menus).some(shown));
             const action = await searchMenu();
@@ -52,7 +67,7 @@ internal fun collectionActionScript(source: MusicSource, query: String, row: Mus
         return !!await waitFor(() => !button.disabled && !el.classList.contains('ai_ajax') &&
             el.classList.contains(mark), 100);
     })().then(success => {
-        if (source === 'SEARCH') closeSearchMenu();
+        if (modernList || source === 'SEARCH') closeSearchMenu();
         else if (current()) window.ContextMenu?.close?.();
         window.vkAndroidCollectionAction = success ? 'success' : 'failure';
     }).catch(() => { window.vkAndroidCollectionAction = 'failure'; });
@@ -60,7 +75,7 @@ internal fun collectionActionScript(source: MusicSource, query: String, row: Mus
 """)
 
 internal fun searchMembershipScript(query: String, limit: Int) = musicScript("""
-    if (source !== 'SEARCH' || query !== ${JSONObject.quote(query)} ||
+    if (modernList || source !== 'SEARCH' || query !== ${JSONObject.quote(query)} ||
         window.vkAndroidSearchProbe || window.vkAndroidCollectionAction === 'pending') return false;
     const el = nodes.slice(0, $limit).find(el => !searchMembership.has(el));
     if (!el) return false;

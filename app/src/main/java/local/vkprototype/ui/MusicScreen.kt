@@ -118,8 +118,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
-    var loading by remember { mutableStateOf(true) }
-    var loadRequest by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     var pendingRemoval by remember(session) { mutableStateOf<MusicRow?>(null) }
     var pendingOfflineRemoval by remember { mutableStateOf<OfflineTrack?>(null) }
@@ -225,7 +223,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         }
     }
 
-    fun select(next: MusicSource, reload: Boolean = false) {
+    fun select(next: MusicSource) {
         // Navigating now would drop the collection change VK is still confirming.
         if (session?.trackActionPending == true) return
         favoritesSelected = false
@@ -233,15 +231,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         notice = null
         // Without a VK session the tab still opens and shows the sign-in state; the effect below loads it after sign-in.
         if (loginInProgress || loginRequired || signingOut) return
-        loading = true
-        loadRequest++
-        when (next) {
-            MusicSource.COLLECTION -> session?.openCollection(reload)
-            MusicSource.CHART -> if (reload || snapshot?.source != next) session?.openChart()
-            MusicSource.SEARCH -> if (query.isNotBlank() && (reload || snapshot?.source != next || snapshot.query != query)) {
-                session?.search(query)
-            }
-        }
+        session?.selectList(next, query)
     }
 
     fun search() {
@@ -300,14 +290,6 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
         }
     }
 
-    val matching = snapshot?.source == source && (source != MusicSource.SEARCH || snapshot.query == query)
-    LaunchedEffect(source, query, loadRequest, matching, snapshot?.rows?.size) {
-        if (matching && snapshot?.rows?.isNotEmpty() == true) loading = false
-        else {
-            delay(7_000)
-            loading = false
-        }
-    }
     BackHandler(showPlayer || settingsOpen || favoritesSelected || loginInProgress) {
         when {
             showPlayer -> fullPlayer(false)
@@ -500,7 +482,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                         else -> {
                                             // Exiting content keeps its own source, so two lists never share a saved-state key.
                                             val list = Section.valueOf(target).source ?: MusicSource.COLLECTION
-                                            val listMatching = snapshot?.source == list && (list != MusicSource.SEARCH || snapshot.query == query)
+                                            val listSnapshot = session?.listSnapshot(list, query)
                                             when {
                                                 session == null -> SkeletonList()
                                                 signingOut -> StateMessage(null, "Выходим из аккаунта VK", progress = true)
@@ -525,16 +507,16 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                     "Без новой версии WebView список музыки недоступен")
                                                 list == MusicSource.SEARCH && query.isBlank() -> StateMessage(AppIcons.Search,
                                                     "Найдите музыку", "Введите название трека или исполнителя")
-                                                listMatching && snapshot.rows.isNotEmpty() -> savedStates.SaveableStateProvider(target) {
+                                                listSnapshot != null && listSnapshot.rows.isNotEmpty() -> savedStates.SaveableStateProvider(target) {
                                                     MusicList(
-                                                        list, snapshot.rows, query, player, actionPending, savedKeys, owner?.saving,
-                                                        loadMore = { session.loadMore(list) },
+                                                        list, listSnapshot.rows, listSnapshot.query, player, actionPending, savedKeys, owner?.saving,
+                                                        loadMore = { session.loadMore(list, listSnapshot.query) },
                                                         inspectSearchRows = session::inspectSearchRows,
                                                         onRowClick = { row, current ->
                                                             if (current) fullPlayer(true)
                                                             else {
                                                                 notice = null
-                                                                owner?.playOnline(list, snapshot.query, row) {
+                                                                owner?.playOnline(list, listSnapshot.query, row) {
                                                                     if (!it) notice = "Трек сейчас недоступен в VK"
                                                                 }
                                                             }
@@ -562,7 +544,7 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                                 enabled = !actionPending,
                                                                 onClick = {
                                                                     close()
-                                                                    changeCollection(list, snapshot.query, row)
+                                                                    changeCollection(list, listSnapshot.query, row)
                                                                 },
                                                             )
                                                         }
@@ -591,22 +573,22 @@ internal fun MusicScreen(owner: PlaybackProbeService?, lifecycle: Lifecycle) {
                                                         }
                                                     }
                                                 }
-                                                loading -> SkeletonList()
+                                                session.isLoadingList(list, query) -> SkeletonList()
                                                 else -> StateMessage(
                                                     when {
-                                                        !listMatching -> AppIcons.CloudOff
+                                                        listSnapshot == null -> AppIcons.CloudOff
                                                         list == MusicSource.SEARCH -> AppIcons.SearchOff
                                                         else -> AppIcons.MusicOff
                                                     },
                                                     when {
-                                                        list == MusicSource.SEARCH && listMatching -> "Ничего не найдено"
-                                                        listMatching -> "В списке пока нет треков"
+                                                        list == MusicSource.SEARCH && listSnapshot != null -> "Ничего не найдено"
+                                                        listSnapshot != null -> "В списке пока нет треков"
                                                         else -> "Не удалось получить список VK"
                                                     },
-                                                    if (listMatching) null else "Проверьте подключение и вход в аккаунт",
+                                                    if (listSnapshot != null) null else "Проверьте подключение и вход в аккаунт",
                                                 ) {
-                                                    OutlinedButton(onClick = { select(list, reload = true) }) { Text("Повторить") }
-                                                    if (!listMatching || list == MusicSource.COLLECTION) {
+                                                    OutlinedButton(onClick = { select(list) }) { Text("Повторить") }
+                                                    if (listSnapshot == null || list == MusicSource.COLLECTION) {
                                                         TextButton(onClick = { openLogin() }) { Text("Войти в VK") }
                                                     }
                                                 }
